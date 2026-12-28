@@ -1,0 +1,150 @@
+"""Command line interface: ``factoryio-scene <command>``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import values as values_mod
+from .mcp_server import DEFAULT_SCENE, serve_stdio
+from .patch import apply_actions
+from .snapshot import create_snapshot, list_snapshots
+from .validate import DEFAULT_DRIVER, collect_issues, render
+
+
+def _cmd_validate(args) -> int:
+    result = collect_issues(args.scene, args.driver)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(render(result))
+    return 0 if result["ok"] else 1
+
+
+def _cmd_patch(args) -> int:
+    actions = json.loads(args.actions) if args.actions else []
+    if args.emitter:
+        for spec in args.emitter:
+            idx, mn, mx = (int(x) for x in spec.split(":"))
+            actions.append({"op": "emitter", "index": idx, "min": mn, "max": mx})
+    if args.unforce:
+        actions.append({"op": "unforce"})
+    if args.fix_binding:
+        actions.append({"op": "fix_binding"})
+    if args.set_count:
+        i, o = (int(x) for x in args.set_count.split(":"))
+        actions.append({"op": "set_count", "in": i, "out": o})
+    if not actions:
+        print("nothing to do: pass --emitter/--unforce/--fix-binding/--set-count or --actions")
+        return 1
+
+    result = apply_actions(args.scene, actions, args.driver, dry_run=not args.apply)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print("changed:", result["changed"])
+        for change in result["changes"]:
+            print("  -", change)
+        if result["backup"]:
+            print("backup:", result["backup"])
+        print("sha256_before:", result["sha256_before"])
+        print("sha256_after :", result["sha256_after"])
+        if result.get("verify_ok") is not None:
+            print("verify:", "OK" if result["verify_ok"] else "FAILED")
+        if result.get("rolled_back"):
+            print("rolled back to backup")
+        if not args.apply:
+            print("(dry run — pass --apply to write)")
+    return 0 if result["ok"] else 1
+
+
+def _cmd_snapshot(args) -> int:
+    result = create_snapshot(args.scene, out_dir=args.out_dir, note=args.note)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_values(args) -> int:
+    try:
+        result = values_mod.fetch_summary(base=args.base, check=args.check)
+    except Exception as exc:  # noqa: BLE001
+        print("cannot reach Factory I/O Web API (%s): %s" % (args.base, exc))
+        print("enable it in the Factory I/O console: app.web_server = True")
+        return 1
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print("tags: %d   forced: %s" % (result["count"], result["forced"] or "none"))
+        if "check" in result:
+            print("check:", "PASS" if result["check"]["ok"] else "FAIL")
+            for fail in result["check"]["fails"]:
+                print("  -", fail)
+    return 0 if result.get("check", {}).get("ok", True) else 2
+
+
+def _cmd_list_snapshots(args) -> int:
+    items = list_snapshots(args.out_dir)
+    if not items:
+        print("no snapshots")
+        return 0
+    for item in items:
+        print("%s  %s  %s" % (item["id"], item.get("note", ""), item["dir"]))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="factoryio-scene",
+        description="Validate and safely patch Factory I/O scene files.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_val = sub.add_parser("validate", help="validate a scene file")
+    p_val.add_argument("scene", nargs="?", default=DEFAULT_SCENE)
+    p_val.add_argument("--driver", default=DEFAULT_DRIVER)
+    p_val.add_argument("--json", action="store_true")
+    p_val.set_defaults(func=_cmd_validate)
+
+    p_patch = sub.add_parser("patch", help="safely patch a scene file")
+    p_patch.add_argument("scene", nargs="?", default=DEFAULT_SCENE)
+    p_patch.add_argument("--driver", default=DEFAULT_DRIVER)
+    p_patch.add_argument("--emitter", action="append", default=[], metavar="N:MIN:MAX")
+    p_patch.add_argument("--unforce", action="store_true")
+    p_patch.add_argument("--fix-binding", action="store_true")
+    p_patch.add_argument("--set-count", metavar="IN:OUT")
+    p_patch.add_argument("--actions", help="JSON array of actions")
+    p_patch.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
+    p_patch.add_argument("--json", action="store_true")
+    p_patch.set_defaults(func=_cmd_patch)
+
+    p_snap = sub.add_parser("snapshot", help="snapshot a scene")
+    p_snap.add_argument("scene", nargs="?", default=DEFAULT_SCENE)
+    p_snap.add_argument("--note", default="")
+    p_snap.add_argument("--out-dir", default=None)
+    p_snap.set_defaults(func=_cmd_snapshot)
+
+    p_list = sub.add_parser("list-snapshots", help="list snapshots")
+    p_list.add_argument("--out-dir", default=None)
+    p_list.set_defaults(func=_cmd_list_snapshots)
+
+    p_val2 = sub.add_parser("values", help="read live tag values via the Web API")
+    p_val2.add_argument("--base", default=values_mod.DEFAULT_BASE)
+    p_val2.add_argument("--check", action="store_true")
+    p_val2.add_argument("--json", action="store_true")
+    p_val2.set_defaults(func=_cmd_values)
+
+    p_mcp = sub.add_parser("mcp", help="run the MCP server on stdio")
+    p_mcp.set_defaults(func=lambda _a: serve_stdio() or 0)
+
+    return parser
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
