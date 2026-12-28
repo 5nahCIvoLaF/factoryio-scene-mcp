@@ -34,7 +34,13 @@ def create_snapshot(
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     base = out_dir or os.path.join(os.getcwd(), DEFAULT_OUT_DIR)
     dest = os.path.join(base, stamp)
+    # 同一秒内多次快照时避免覆盖：追加 -2 / -3 ...
+    counter = 2
+    while os.path.exists(dest):
+        dest = os.path.join(base, "%s-%d" % (stamp, counter))
+        counter += 1
     os.makedirs(dest, exist_ok=True)
+    stamp = os.path.basename(dest)
 
     files: Dict[str, dict] = {}
 

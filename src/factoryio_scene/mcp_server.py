@@ -17,12 +17,14 @@ from typing import Optional
 
 from . import scene as scene_mod
 from . import values as values_mod
+from .diff import diff_scenes, render as render_diff
+from .history import load as load_history
 from .patch import apply_actions
 from .snapshot import create_snapshot
 from .validate import DEFAULT_DRIVER, collect_issues
 
 SERVER_NAME = "factoryio-scene-mcp"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 DEFAULT_SCENE = os.environ.get("FACTORYIO_SCENE", "ProductionLine_Full.factoryio")
@@ -156,6 +158,20 @@ def tool_read_values(base: Optional[str] = None, check: bool = False) -> dict:
         }
 
 
+def tool_diff_scene(a: str, b: str, driver: Optional[str] = None) -> dict:
+    """Semantic diff between two scene files."""
+    try:
+        return diff_scenes(_resolve(a), _resolve(b), driver or DEFAULT_DRIVER)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def tool_history(out_dir: Optional[str] = None) -> dict:
+    """List snapshots recorded under ``out_dir`` (default ``_snapshots``)."""
+    entries = load_history(out_dir)
+    return {"ok": True, "count": len(entries), "snapshots": entries}
+
+
 TOOL_FUNCS = {
     "read_scene": tool_read_scene,
     "validate_scene": tool_validate_scene,
@@ -164,6 +180,8 @@ TOOL_FUNCS = {
     "patch_scene": tool_patch_scene,
     "snapshot_scene": tool_snapshot_scene,
     "read_values": tool_read_values,
+    "diff_scene": tool_diff_scene,
+    "history": tool_history,
 }
 
 TOOLS = [
@@ -218,6 +236,22 @@ TOOLS = [
                         "(enable with app.web_server = True)."),
         "inputSchema": {"type": "object", "properties": {
             "base": {"type": "string"}, "check": {"type": "boolean"}}},
+    },
+    {
+        "name": "diff_scene",
+        "description": ("Semantic diff between two scene files: emitter intervals, forced tags, "
+                        "tag addresses, driver point counts and binding order."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"a": {"type": "string"}, "b": {"type": "string"},
+                           "driver": {"type": "string"}},
+            "required": ["a", "b"],
+        },
+    },
+    {
+        "name": "history",
+        "description": "List snapshots recorded under the snapshot directory.",
+        "inputSchema": {"type": "object", "properties": {"out_dir": {"type": "string"}}},
     },
 ]
 

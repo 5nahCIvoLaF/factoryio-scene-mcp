@@ -205,3 +205,65 @@ def render(result: dict) -> str:
     lines.append("\n" + "=" * 74)
     lines.append("Result: %s" % ("PASS" if result["ok"] else "FAIL (%d error(s))" % errors))
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------------- SARIF
+
+SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+
+_RULE_HELP = {
+    "FILE_NOT_FOUND": "Scene file does not exist",
+    "DECODE_ERROR": "Scene file is not valid UTF-8",
+    "XML_INVALID": "Scene file is not well-formed XML",
+    "TAG_FORCED": "A tag is forced: Factory I/O ignores the PLC for it",
+    "BINDING_MISMATCH": "Binding point index does not match the tag Address",
+    "INPUT_COUNT_TOO_SMALL": "BitInputCount does not cover the highest used input address",
+    "OUTPUT_COUNT_TOO_SMALL": "BitOutputCount does not cover the highest used output address",
+    "EMITTER_TOO_FAST": "Emitter interval is shorter than the typical processing cycle",
+    "DRIVER_NOT_FOUND": "The requested driver is not present in the scene",
+    "NO_DRIVERS": "The scene has no <Drivers> section",
+    "NO_POINT_IO_COUNT": "The driver has no PointIOCount element",
+}
+
+
+def to_sarif(result: dict, uri: str = "scene.factoryio", tool_version: str = "0.1.0") -> dict:
+    """Convert a validation report into SARIF 2.1.0 (for CI / code scanning)."""
+    level_map = {"error": "error", "warn": "warning", "info": "note"}
+    rules = {}
+    results = []
+    for issue in result.get("issues", []):
+        code = issue["code"]
+        level = level_map.get(issue["level"], "note")
+        if code not in rules:
+            rules[code] = {
+                "id": code,
+                "name": code,
+                "shortDescription": {"text": _RULE_HELP.get(code, code)},
+                "defaultConfiguration": {"level": level},
+            }
+        results.append({
+            "ruleId": code,
+            "level": level,
+            "message": {"text": issue["detail"]},
+            "locations": [{
+                "physicalLocation": {
+                    "artifactLocation": {"uri": uri},
+                    "region": {"startLine": 1},
+                }
+            }],
+        })
+    return {
+        "$schema": SARIF_SCHEMA,
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "factoryio-scene-mcp",
+                    "version": tool_version,
+                    "informationUri": "https://github.com/5nahCIvoLaF/factoryio-scene-mcp",
+                    "rules": list(rules.values()),
+                }
+            },
+            "results": results,
+        }],
+    }

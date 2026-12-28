@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 — 2026-12-28
+
+M2: semantic diff, snapshot history and SARIF export.
+
+- New MCP tools: `diff_scene`, `history` (9 tools total)
+- New CLI commands: `diff`, `history`, `validate --sarif`
+- `diff_scenes()` compares emitter intervals, forced tags, tag addresses, driver
+  point counts and binding order — not just raw text
+- `history.load()` turns `_snapshots/` into a timeline
+- `to_sarif()` emits SARIF 2.1.0 for CI / code scanning
+- Snapshot ids no longer collide when two snapshots are taken in the same second
+- Tests: 51 (up from 41)
+
+
 ## 0.1.0 — 2026-12-28
 
 Initial release.

@@ -34,6 +34,8 @@ hours to find by eye:
 | `patch_scene` | Safe patch (`emitter` / `unforce` / `fix_binding` / `set_count`); **dry-run by default**, backup + re-validate + rollback |
 | `snapshot_scene` | Snapshot the scene (and optional extra files) with SHA-256 hashes |
 | `read_values` | Live tag values through the Factory I/O Web API (`app.web_server = True`) |
+| `diff_scene` | **Semantic diff** between two scenes: emitter intervals, forced tags, tag addresses, point counts, binding order |
+| `history` | Snapshot timeline recorded by `snapshot_scene` |
 
 ---
 
@@ -78,12 +80,21 @@ factoryio-scene patch    <scene> [--emitter N:MIN:MAX]... [--unforce] [--fix-bin
 factoryio-scene snapshot <scene> [--note TEXT] [--out-dir DIR]
 factoryio-scene list-snapshots [--out-dir DIR]
 factoryio-scene values   [--base URL] [--check] [--json]
+factoryio-scene diff <a> <b> [--driver NAME] [--json]
+factoryio-scene history  [--out-dir DIR] [--json]
+factoryio-scene validate <scene> --sarif [FILE|-]   # SARIF 2.1.0 for CI
 factoryio-scene mcp
 ```
 
 Exit codes: `0` success · `1` failure · `2` assertion failed (`values --check`).
 
 ---
+
+## CI friendly
+
+```bash
+factoryio-scene validate scene.factoryio --sarif results.sarif   # upload to code scanning
+```
 
 ## Patch actions
 

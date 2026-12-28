@@ -1,4 +1,4 @@
-# factoryio-scene-mcp
+﻿# factoryio-scene-mcp
 
 > 一个 MCP 服务器（同时提供 CLI），用来**校验并安全改写 Factory I/O 场景文件**。
 > 零依赖，可接入任意 MCP 客户端，也可单独当命令行工具用。
@@ -32,6 +32,8 @@ Factory I/O 的场景文件（`.factoryio`，本质是 XML）里有几类**肉�
 | `patch_scene` | 安全改写（`emitter` / `unforce` / `fix_binding` / `set_count`）；**默认 dry-run**，写盘前备份、写盘后复验、失败自动回滚 |
 | `snapshot_scene` | 场景（及可选附加文件）快照 + SHA-256 |
 | `read_values` | 通过 Factory I/O Web API 读取实时标签值（需 `app.web_server = True`） |
+| `diff_scene` | 两版场景的**语义** diff：Emitter 间隔、强制点、标签地址、点数、绑定顺序 |
+| `history` | `snapshot_scene` 留下的快照时间线 |
 
 ---
 
@@ -76,6 +78,9 @@ factoryio-scene patch    <scene> [--emitter N:MIN:MAX]... [--unforce] [--fix-bin
 factoryio-scene snapshot <scene> [--note TEXT] [--out-dir DIR]
 factoryio-scene list-snapshots [--out-dir DIR]
 factoryio-scene values   [--base URL] [--check] [--json]
+factoryio-scene diff <a> <b> [--driver NAME] [--json]
+factoryio-scene history  [--out-dir DIR] [--json]
+factoryio-scene validate <scene> --sarif [FILE|-]   # 输出 SARIF 2.1.0 供 CI 使用
 factoryio-scene mcp
 ```
 

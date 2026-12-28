@@ -4,18 +4,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from . import values as values_mod
+from .diff import diff_scenes, render as render_diff
+from .history import load as load_history, render as render_history
 from .mcp_server import DEFAULT_SCENE, serve_stdio
 from .patch import apply_actions
 from .snapshot import create_snapshot, list_snapshots
-from .validate import DEFAULT_DRIVER, collect_issues, render
+from .validate import DEFAULT_DRIVER, collect_issues, render, to_sarif
 
 
 def _cmd_validate(args) -> int:
     result = collect_issues(args.scene, args.driver)
-    if args.json:
+    if args.sarif:
+        payload = to_sarif(result, uri=os.path.basename(args.scene))
+        if args.sarif == "-":
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            with open(args.sarif, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+            print("SARIF written to %s" % args.sarif)
+    elif args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(render(result))
@@ -83,6 +94,24 @@ def _cmd_values(args) -> int:
     return 0 if result.get("check", {}).get("ok", True) else 2
 
 
+def _cmd_diff(args) -> int:
+    result = diff_scenes(args.a, args.b, args.driver)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(render_diff(result))
+    return 0
+
+
+def _cmd_history(args) -> int:
+    entries = load_history(args.out_dir)
+    if args.json:
+        print(json.dumps(entries, ensure_ascii=False, indent=2))
+    else:
+        print(render_history(entries))
+    return 0
+
+
 def _cmd_list_snapshots(args) -> int:
     items = list_snapshots(args.out_dir)
     if not items:
@@ -104,6 +133,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_val.add_argument("scene", nargs="?", default=DEFAULT_SCENE)
     p_val.add_argument("--driver", default=DEFAULT_DRIVER)
     p_val.add_argument("--json", action="store_true")
+    p_val.add_argument("--sarif", nargs="?", const="-",
+                       help="write SARIF 2.1.0 (use - for stdout)")
     p_val.set_defaults(func=_cmd_validate)
 
     p_patch = sub.add_parser("patch", help="safely patch a scene file")
@@ -133,6 +164,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_val2.add_argument("--check", action="store_true")
     p_val2.add_argument("--json", action="store_true")
     p_val2.set_defaults(func=_cmd_values)
+
+    p_diff = sub.add_parser("diff", help="semantic diff between two scenes")
+    p_diff.add_argument("a")
+    p_diff.add_argument("b")
+    p_diff.add_argument("--driver", default=DEFAULT_DRIVER)
+    p_diff.add_argument("--json", action="store_true")
+    p_diff.set_defaults(func=_cmd_diff)
+
+    p_hist = sub.add_parser("history", help="list snapshots")
+    p_hist.add_argument("--out-dir", default=None)
+    p_hist.add_argument("--json", action="store_true")
+    p_hist.set_defaults(func=_cmd_history)
 
     p_mcp = sub.add_parser("mcp", help="run the MCP server on stdio")
     p_mcp.set_defaults(func=lambda _a: serve_stdio() or 0)
