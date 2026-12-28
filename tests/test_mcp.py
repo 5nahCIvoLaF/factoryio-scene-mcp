@@ -90,7 +90,7 @@ class TestProtocol(unittest.TestCase):
 
     def test_tools_list(self):
         res = mcp_server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        self.assertEqual(len(res["tools"]), 11)
+        self.assertEqual(len(res["tools"]), 13)
         names = {t["name"] for t in res["tools"]}
         self.assertIn("validate_scene", names)
 

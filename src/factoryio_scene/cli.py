@@ -10,6 +10,8 @@ import sys
 from . import values as values_mod
 from .crosscheck import crosscheck_scene, render as render_crosscheck
 from .diff import diff_scenes, render as render_diff
+from .faults import (clear_all_faults, clear_fault, release_force, render as render_fault,
+                     set_fault, set_force)
 from .history import load as load_history, render as render_history
 from .mcp_server import DEFAULT_SCENE, serve_stdio
 from .patch import apply_actions
@@ -170,6 +172,71 @@ def _cmd_crosscheck(args) -> int:
     return 0 if result["ok"] else 1
 
 
+def _parse_value(text: str):
+    """``"true"`` -> True, ``"3.5"`` -> 3.5, anything else stays a string."""
+    lowered = text.strip().lower()
+    if lowered in ("true", "1", "on"):
+        return True
+    if lowered in ("false", "0", "off"):
+        return False
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        return text
+
+
+def _cmd_fault(args) -> int:
+    actions = [bool(args.set_tag), bool(args.clear_tag), bool(args.clear_all)]
+    if sum(actions) != 1:
+        print("pick exactly one of --set / --clear / --clear-all")
+        return 1
+    try:
+        if args.clear_all:
+            result = clear_all_faults(args.base, dry_run=not args.apply)
+        elif args.set_tag:
+            result = set_fault(args.set_tag, args.mode, args.base, dry_run=not args.apply)
+        else:
+            result = clear_fault(args.clear_tag, args.mode, args.base, dry_run=not args.apply)
+    except Exception as exc:  # noqa: BLE001
+        print("fault failed: %s" % exc)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(render_fault(result))
+        if not args.apply:
+            print("(dry run — pass --apply to write)")
+    return 0 if result["ok"] else 1
+
+
+def _cmd_force(args) -> int:
+    if bool(args.set_tag) == bool(args.release_tag):
+        print("pick exactly one of --set / --release")
+        return 1
+    try:
+        if args.set_tag:
+            result = set_force(args.set_tag, _parse_value(args.value), args.base,
+                               dry_run=not args.apply)
+        else:
+            result = release_force(args.release_tag, args.base, dry_run=not args.apply)
+    except Exception as exc:  # noqa: BLE001
+        print("force failed: %s" % exc)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(render_fault(result))
+        if not args.apply:
+            print("(dry run — pass --apply to write)")
+    return 0 if result["ok"] else 1
+
+
 def _cmd_pipeline(args) -> int:
     try:
         plan = load_plan(args.plan)
@@ -192,6 +259,11 @@ def _cmd_pipeline(args) -> int:
         with open(args.report, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
         print("report written to %s" % args.report)
+
+    if args.junit:
+        from .junit import write_report
+        write_report(result, args.junit)
+        print("JUnit report written to %s" % args.junit)
 
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -284,8 +356,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_pipe.add_argument("--only", nargs="*", default=None, metavar="STEP_ID")
     p_pipe.add_argument("--dry-run", action="store_true", help="print the plan, run nothing")
     p_pipe.add_argument("--report", default=None, help="write the run report as JSON")
+    p_pipe.add_argument("--junit", default=None, help="write a JUnit XML report")
     p_pipe.add_argument("--json", action="store_true")
     p_pipe.set_defaults(func=_cmd_pipeline)
+
+    p_fault = sub.add_parser("fault", help="inject or clear a device fault at runtime")
+    p_fault.add_argument("--set", dest="set_tag", default=None, metavar="TAG")
+    p_fault.add_argument("--clear", dest="clear_tag", default=None, metavar="TAG")
+    p_fault.add_argument("--clear-all", action="store_true")
+    p_fault.add_argument("--mode", default="always_off", choices=["always_off", "always_on"],
+                         help="always_off = open circuit, always_on = short circuit")
+    p_fault.add_argument("--base", default=values_mod.DEFAULT_BASE)
+    p_fault.add_argument("--apply", action="store_true", help="write (default: dry run)")
+    p_fault.add_argument("--json", action="store_true")
+    p_fault.set_defaults(func=_cmd_fault)
+
+    p_force = sub.add_parser("force", help="force a tag value at runtime (manual override)")
+    p_force.add_argument("--set", dest="set_tag", default=None, metavar="TAG")
+    p_force.add_argument("--value", default="true", help="true / false / number")
+    p_force.add_argument("--release", dest="release_tag", default=None, metavar="TAG")
+    p_force.add_argument("--base", default=values_mod.DEFAULT_BASE)
+    p_force.add_argument("--apply", action="store_true", help="write (default: dry run)")
+    p_force.add_argument("--json", action="store_true")
+    p_force.set_defaults(func=_cmd_force)
 
     p_mcp = sub.add_parser("mcp", help="run the MCP server on stdio")
     p_mcp.set_defaults(func=lambda _a: serve_stdio() or 0)

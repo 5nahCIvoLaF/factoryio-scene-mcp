@@ -23,7 +23,7 @@ hours to find by eye:
 
 ---
 
-## Tools (11)
+## Tools (13)
 
 | Tool | What it does |
 |---|---|
@@ -37,7 +37,9 @@ hours to find by eye:
 | `diff_scene` | **Semantic diff** between two scenes: emitter intervals, forced tags, tag addresses, point counts, binding order |
 | `history` | Snapshot timeline recorded by `snapshot_scene` |
 | `crosscheck_tags` | **Scene ↔ PLC consistency**: every tag the scene uses vs the PLC tag table — missing, unused, moved, wrong direction, binding index off |
-| `run_pipeline` | **Commissioning pipeline**: run a plan (shell / validate / crosscheck / values steps) in order, stop at the first failure |
+| `run_pipeline` | **Commissioning pipeline**: run a plan (shell / validate / crosscheck / values steps) in order, stop at the first failure; optional JUnit report |
+| `fault_tag` | **Inject / clear a device fault at runtime** (`always_off` = open circuit, `always_on` = short circuit) — no PLC change needed; dry-run by default, read-back verified |
+| `force_tag` | **Force a tag value** at runtime (manual override) or release it back to the PLC; dry-run by default |
 
 ---
 
@@ -85,7 +87,9 @@ factoryio-scene values   [--base URL] [--check] [--expect-file rules.json] [--js
 factoryio-scene diff <a> <b> [--driver NAME] [--json]
 factoryio-scene history  [--out-dir DIR] [--json]
 factoryio-scene crosscheck <scene> <plc_tags> [--driver NAME] [--strict-names] [--json]
-factoryio-scene pipeline <plan.json> [--only ID ...] [--dry-run] [--report out.json] [--json]
+factoryio-scene pipeline <plan.json> [--only ID ...] [--dry-run] [--report out.json] [--junit out.xml] [--json]
+factoryio-scene fault    --set TAG [--mode always_off|always_on] [--clear TAG | --clear-all] [--apply] [--json]
+factoryio-scene force    --set TAG --value true|false|N [--release TAG] [--apply] [--json]
 factoryio-scene validate <scene> --sarif [FILE|-]   # SARIF 2.1.0 for CI
 factoryio-scene mcp
 ```
@@ -186,6 +190,47 @@ Step types: `shell` (any argv command — use it to call a TIA MCP or project sc
 pipeline never touches a GUI), `validate`, `crosscheck`, `values`. The run **stops at the
 first non-optional failure** and prints the failing step's output, so you know which step to
 re-run. `optional: true` / `continue_on_error: true` soften that per step or per plan.
+
+## Runtime fault injection
+
+`validate_scene` and `crosscheck` inspect *files*. `fault_tag` changes the **running
+simulation**, which is what you need to prove that interlocks and alarms actually work.
+
+```bash
+# "the lids sensor wire is cut" — the PLC should raise the blockage alarm
+factoryio-scene fault --set "Lids at entry" --mode always_off            # dry run
+factoryio-scene fault --set "Lids at entry" --mode always_off --apply
+factoryio-scene fault --clear "Lids at entry" --mode always_off --apply
+
+# clear every injected fault in one go (safe to call before a test run)
+factoryio-scene fault --clear-all --apply
+```
+
+Two different operations, and the distinction matters in a report:
+
+| Operation | Meaning | Endpoint |
+|---|---|---|
+| `fault --mode always_off` | *this device is broken* (open circuit) | `PUT /api/tag/values-alwaysoff` |
+| `fault --mode always_on` | *this device is broken* (short circuit) | `PUT /api/tag/values-alwayson` |
+| `force --set TAG --value V` | *I am holding this value by hand* (manual override) | `PUT /api/tag/values-force` |
+| `force --release TAG` | give control back to the PLC | `PUT /api/tag/values-release` |
+
+Every applied write is **read back** (a `200` does not prove the flag stuck) and appended
+to `~/.factoryio-scene/audit.jsonl`. These operations change the running simulation and are
+lost when the scene restarts; they never edit the scene file, so `UseForcedValue` in the
+file and `isForced` at runtime are unrelated.
+
+Requires Factory I/O **Ultimate** with `app.web_server = True`.
+
+## JUnit reports
+
+```bash
+factoryio-scene pipeline commissioning.json --junit report.xml
+```
+
+Each step becomes a `<testcase>`; a failed step is a `<failure>` carrying the step's raw
+output, and a tolerated (`optional`) failure is a `<skipped>`. Drop the file into any CI
+dashboard or paste it into a FAT/SAT table.
 
 ## CI friendly
 

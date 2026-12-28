@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 — 2026-12-28
+
+A: runtime I/O control and JUnit reports.
+
+- New MCP tools: `fault_tag`, `force_tag` (13 tools total)
+- New CLI commands: `fault`, `force`; `pipeline --junit`
+- `set_fault` / `clear_fault`: Factory I/O's own **fault injection** —
+  `always_off` (open circuit) and `always_on` (short circuit) — so interlocks and
+  alarms can be exercised without touching the PLC program
+- `set_force` / `release_force`: manual override, distinct from a fault
+- every applied write is read back (`200` does not prove the flag stuck) and
+  appended to `~/.factoryio-scene/audit.jsonl`
+- `clear_all_faults()` for a clean start before a test run
+- `junit.to_element` / `write_report`: one `<testcase>` per pipeline step, failed
+  steps carry the raw output, tolerated failures become `<skipped>`
+- tests: 132 (up from 99)
+
+
 ## 0.4.0 — 2026-12-28
 
 C: scene ↔ PLC consistency check and a declarative commissioning pipeline.

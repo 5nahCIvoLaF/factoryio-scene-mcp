@@ -211,6 +211,7 @@ def run_pipeline(plan: dict, only: Optional[List[str]] = None) -> dict:
 
         if step.get("optional") or step.get("continue_on_error") or continue_on_error:
             # tolerated: the run goes on, but the caller is told something failed
+            record["tolerated"] = True
             result["optional_failures"].append(record["id"])
             continue
 

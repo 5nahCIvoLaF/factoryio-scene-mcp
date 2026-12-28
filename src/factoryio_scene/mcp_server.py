@@ -4,7 +4,7 @@ Run with::
 
     python -m factoryio_scene.mcp_server
 
-The server exposes eleven tools; every tool returns a JSON object with an
+The server exposes thirteen tools; every tool returns a JSON object with an
 ``ok`` flag so an agent can branch on it.
 """
 
@@ -15,6 +15,7 @@ import os
 import sys
 from typing import Optional
 
+from . import faults as faults_mod
 from . import scene as scene_mod
 from . import values as values_mod
 from .crosscheck import crosscheck_scene
@@ -26,7 +27,7 @@ from .snapshot import create_snapshot
 from .validate import DEFAULT_DRIVER, collect_issues
 
 SERVER_NAME = "factoryio-scene-mcp"
-SERVER_VERSION = "0.4.0"
+SERVER_VERSION = "0.5.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 DEFAULT_SCENE = os.environ.get("FACTORYIO_SCENE", "ProductionLine_Full.factoryio")
@@ -188,13 +189,58 @@ def tool_crosscheck_tags(path: Optional[str] = None, plc_tags: str = "",
                 "hint": "plc_tags needs 'name' + 'kind'/'direction' + 'address' columns"}
 
 
-def tool_run_pipeline(plan: str, only: Optional[list] = None) -> dict:
+def tool_run_pipeline(plan: str, only: Optional[list] = None,
+                      junit: Optional[str] = None) -> dict:
     """Execute a commissioning pipeline plan (stops at the first failure)."""
     try:
         parsed = load_plan(plan)
-        return run_pipeline(parsed, only=only)
+        result = run_pipeline(parsed, only=only)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
+    if junit:
+        try:
+            from .junit import write_report
+            write_report(result, junit)
+            result["junit"] = os.path.abspath(junit)
+        except Exception as exc:  # noqa: BLE001
+            result["junit_error"] = str(exc)
+    return result
+
+
+def tool_fault_tag(action: str = "set", tag: str = "", mode: str = "always_off",
+                   base: Optional[str] = None, kind: Optional[str] = None,
+                   dry_run: bool = True) -> dict:
+    """Inject or clear a device fault (always_off = open circuit, always_on = short)."""
+    try:
+        if action == "clear_all":
+            return faults_mod.clear_all_faults(base, dry_run=bool(dry_run))
+        if not tag:
+            return {"ok": False, "error": "tag is required for action=%r" % (action,)}
+        if action == "set":
+            return faults_mod.set_fault(tag, mode, base, dry_run=bool(dry_run), kind=kind)
+        if action == "clear":
+            return faults_mod.clear_fault(tag, mode, base, dry_run=bool(dry_run), kind=kind)
+        return {"ok": False, "error": "action must be set / clear / clear_all"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc),
+                "hint": "is the Factory I/O Web API enabled? app.web_server = True"}
+
+
+def tool_force_tag(action: str = "set", tag: str = "", value=True,
+                   base: Optional[str] = None, kind: Optional[str] = None,
+                   dry_run: bool = True) -> dict:
+    """Force a tag value (manual override) or release it back to the PLC."""
+    try:
+        if not tag:
+            return {"ok": False, "error": "tag is required"}
+        if action == "set":
+            return faults_mod.set_force(tag, value, base, dry_run=bool(dry_run), kind=kind)
+        if action == "release":
+            return faults_mod.release_force(tag, base, dry_run=bool(dry_run), kind=kind)
+        return {"ok": False, "error": "action must be set / release"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc),
+                "hint": "is the Factory I/O Web API enabled? app.web_server = True"}
 
 
 TOOL_FUNCS = {
@@ -209,6 +255,8 @@ TOOL_FUNCS = {
     "history": tool_history,
     "crosscheck_tags": tool_crosscheck_tags,
     "run_pipeline": tool_run_pipeline,
+    "fault_tag": tool_fault_tag,
+    "force_tag": tool_force_tag,
 }
 
 TOOLS = [
@@ -302,15 +350,54 @@ TOOLS = [
         "name": "run_pipeline",
         "description": ("Run a commissioning pipeline plan (JSON): shell / validate / "
                         "crosscheck / values steps, executed in order, stopping at the "
-                        "first non-optional failure."),
+                        "first non-optional failure. Optionally writes a JUnit XML report."),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "plan": {"type": "string", "description": "path to the pipeline plan JSON"},
                 "only": {"type": "array", "items": {"type": "string"},
                          "description": "restrict the run to these step ids"},
+                "junit": {"type": "string", "description": "write a JUnit XML report here"},
             },
             "required": ["plan"],
+        },
+    },
+    {
+        "name": "fault_tag",
+        "description": ("Inject or clear a device fault at runtime, WITHOUT touching the "
+                        "PLC program: always_off = the wire is cut (open circuit), "
+                        "always_on = the wire is shorted. Requires the Factory I/O Web API "
+                        "(app.web_server = True). dry_run defaults to true; applied writes "
+                        "are read back and appended to the audit log."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["set", "clear", "clear_all"],
+                           "description": "set / clear / clear_all"},
+                "tag": {"type": "string", "description": "tag name (Factory I/O names are not unique)"},
+                "mode": {"type": "string", "enum": ["always_off", "always_on"]},
+                "base": {"type": "string"},
+                "kind": {"type": "string", "description": "output / input, to disambiguate a name"},
+                "dry_run": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "force_tag",
+        "description": ("Force a tag value at runtime (manual override; the PLC output is "
+                        "ignored while forced) or release it back to the PLC. This is NOT a "
+                        "fault: use fault_tag for that. dry_run defaults to true."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["set", "release"]},
+                "tag": {"type": "string"},
+                "value": {"description": "true / false / number"},
+                "base": {"type": "string"},
+                "kind": {"type": "string"},
+                "dry_run": {"type": "boolean"},
+            },
+            "required": ["tag"],
         },
     },
 ]
