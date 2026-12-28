@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -65,6 +66,35 @@ class TestValidate(unittest.TestCase):
         self.assertFalse(result["ok"])
         codes = {i["code"] for i in result["issues"]}
         self.assertIn("OUTPUT_COUNT_TOO_SMALL", codes)
+
+    def test_multi_scene_validate(self):
+        import subprocess
+        import sys
+        second = helpers.scene_copy()
+        r = subprocess.run(
+            [sys.executable, "-X", "utf8", "-m", "factoryio_scene.cli", "validate",
+             helpers.EXAMPLE_SCENE, second, "--json"],
+            capture_output=True, text=True, encoding="utf-8",
+            env={**os.environ, "PYTHONPATH": helpers.SRC},
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertTrue(data["ok"])
+        self.assertEqual(len(data["results"]), 2)
+
+    def test_duplicate_paths_are_deduplicated(self):
+        import subprocess
+        import sys
+        r = subprocess.run(
+            [sys.executable, "-X", "utf8", "-m", "factoryio_scene.cli", "validate",
+             helpers.EXAMPLE_SCENE, helpers.EXAMPLE_SCENE, "--json"],
+            capture_output=True, text=True, encoding="utf-8",
+            env={**os.environ, "PYTHONPATH": helpers.SRC},
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        # 去重后只剩一个场景 → 直接返回单个结果对象
+        self.assertIn("scene", data)
 
     def test_missing_file(self):
         result = collect_issues(os.path.join("nope", "missing.factoryio"))

@@ -16,10 +16,35 @@ from .snapshot import create_snapshot, list_snapshots
 from .validate import DEFAULT_DRIVER, collect_issues, render, to_sarif
 
 
+def _expand_scenes(args) -> list:
+    """Expand positional paths + optional --glob into a list of scene paths."""
+    import glob as _glob
+    paths = list(args.scene or [])
+    if args.glob:
+        paths.extend(sorted(_glob.glob(args.glob)))
+    if not paths:
+        paths = [DEFAULT_SCENE]
+    # 去重并保持顺序
+    seen, out = set(), []
+    for p in paths:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
 def _cmd_validate(args) -> int:
-    result = collect_issues(args.scene, args.driver)
+    paths = _expand_scenes(args)
+    results = [collect_issues(p, args.driver) for p in paths]
+    all_ok = all(r["ok"] for r in results)
+
     if args.sarif:
-        payload = to_sarif(result, uri=os.path.basename(args.scene))
+        # 多场景时合并 runs
+        runs = []
+        for path, result in zip(paths, results):
+            sarif = to_sarif(result, uri=os.path.basename(path))
+            runs.extend(sarif["runs"])
+        payload = {"$schema": to_sarif(results[0])["$schema"], "version": "2.1.0", "runs": runs}
         if args.sarif == "-":
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
@@ -27,10 +52,19 @@ def _cmd_validate(args) -> int:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
             print("SARIF written to %s" % args.sarif)
     elif args.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        if len(results) == 1:
+            print(json.dumps(results[0], ensure_ascii=False, indent=2))
+        else:
+            print(json.dumps({"ok": all_ok, "results": results}, ensure_ascii=False, indent=2))
     else:
-        print(render(result))
-    return 0 if result["ok"] else 1
+        for path, result in zip(paths, results):
+            if len(paths) > 1:
+                print()
+                print("#" * 74)
+                print("# %s" % path)
+                print("#" * 74)
+            print(render(result))
+    return 0 if all_ok else 1
 
 
 def _cmd_patch(args) -> int:
@@ -77,8 +111,16 @@ def _cmd_snapshot(args) -> int:
 
 
 def _cmd_values(args) -> int:
+    rules = None
+    if getattr(args, "expect_file", None):
+        try:
+            rules = values_mod.load_rules(args.expect_file)
+        except Exception as exc:  # noqa: BLE001
+            print("cannot load rules file (%s): %s" % (args.expect_file, exc))
+            return 1
     try:
-        result = values_mod.fetch_summary(base=args.base, check=args.check)
+        result = values_mod.fetch_summary(base=args.base, check=args.check or bool(rules),
+                                          rules=rules)
     except Exception as exc:  # noqa: BLE001
         print("cannot reach Factory I/O Web API (%s): %s" % (args.base, exc))
         print("enable it in the Factory I/O console: app.web_server = True")
@@ -129,8 +171,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_val = sub.add_parser("validate", help="validate a scene file")
-    p_val.add_argument("scene", nargs="?", default=DEFAULT_SCENE)
+    p_val = sub.add_parser("validate", help="validate one or more scene files")
+    p_val.add_argument("scene", nargs="*", default=None)
+    p_val.add_argument("--glob", default=None, help="glob pattern, e.g. 'FactoryIO_Scenes/*.factoryio'")
     p_val.add_argument("--driver", default=DEFAULT_DRIVER)
     p_val.add_argument("--json", action="store_true")
     p_val.add_argument("--sarif", nargs="?", const="-",
@@ -162,6 +205,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_val2 = sub.add_parser("values", help="read live tag values via the Web API")
     p_val2.add_argument("--base", default=values_mod.DEFAULT_BASE)
     p_val2.add_argument("--check", action="store_true")
+    p_val2.add_argument("--expect-file", default=None,
+                        help="JSON file with assertion rules: [{\"plc\": \"%%Q0.7\", \"expect\": false}]")
     p_val2.add_argument("--json", action="store_true")
     p_val2.set_defaults(func=_cmd_values)
 

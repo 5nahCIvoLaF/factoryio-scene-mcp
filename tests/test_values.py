@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import helpers  # noqa: E402
 import mock_server  # noqa: E402
 
 from factoryio_scene import values  # noqa: E402
@@ -76,6 +77,28 @@ class TestFetch(unittest.TestCase):
         self.assertEqual(summary["count"], len(mock_server.TAGS))
         self.assertEqual(summary["forced"], [])
         self.assertTrue(summary["check"]["ok"])
+
+    def test_load_rules(self):
+        import json
+        import tempfile
+        path = os.path.join(tempfile.mkdtemp(), "rules.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"rules": [{"plc": "%Q0.7", "expect": False}]}, f)
+        rules = values.load_rules(path)
+        self.assertEqual(rules, [{"plc": "%Q0.7", "expect": False}])
+
+    def test_load_rules_rejects_bad_shape(self):
+        import tempfile
+        path = os.path.join(tempfile.mkdtemp(), "bad.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"rules": [{"plc": "%Q0.7"}]}')
+        with self.assertRaises(ValueError):
+            values.load_rules(path)
+
+    def test_example_rules_file(self):
+        rules = values.load_rules(os.path.join(helpers.EXAMPLES, "rules.json"))
+        self.assertTrue(rules)
+        self.assertTrue(all("plc" in r and "expect" in r for r in rules))
 
     def test_unreachable_raises(self):
         with self.assertRaises(Exception):

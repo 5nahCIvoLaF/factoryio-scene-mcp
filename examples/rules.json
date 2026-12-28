@@ -1,0 +1,8 @@
+{
+  "_comment": "Assertion rules for `factoryio-scene values --expect-file`. Adjust to your project.",
+  "rules": [
+    {"plc": "%Q0.7", "expect": false, "desc": "Bases center produces bases while running"},
+    {"plc": "%Q0.4", "expect": true,  "desc": "Lids emitter runs"},
+    {"plc": "%Q1.3", "expect": true,  "desc": "Bases emitter runs"}
+  ]
+}

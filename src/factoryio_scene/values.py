@@ -100,3 +100,24 @@ def fetch_summary(base: Optional[str] = None, check: bool = False,
         fails = check_rules(tags, rules)
         result["check"] = {"ok": not fails, "fails": fails}
     return result
+
+
+def load_rules(path: str) -> List[dict]:
+    """Load assertion rules from a JSON file.
+
+    Accepted shapes::
+
+        [{"plc": "%Q0.7", "expect": false, "desc": "bases produce bases"}, ...]
+        {"rules": [ ... ]}
+
+    Raises ``ValueError`` when the file is malformed or a rule lacks ``plc``.
+    """
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    rules = data.get("rules") if isinstance(data, dict) else data
+    if not isinstance(rules, list):
+        raise ValueError("rules file must contain a list or an object with a 'rules' key")
+    for rule in rules:
+        if "plc" not in rule or "expect" not in rule:
+            raise ValueError("each rule needs 'plc' and 'expect': %r" % (rule,))
+    return rules

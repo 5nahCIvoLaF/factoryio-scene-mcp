@@ -72,12 +72,12 @@ factoryio-scene patch  path/to/scene.factoryio --emitter 1:5:6 --unforce --apply
 ## 命令行
 
 ```text
-factoryio-scene validate <scene> [--driver NAME] [--json]
+factoryio-scene validate <scene> [<scene> ...] [--glob 模式] [--driver NAME] [--json] [--sarif [FILE|-]]
 factoryio-scene patch    <scene> [--emitter N:MIN:MAX]... [--unforce] [--fix-binding]
                              [--set-count IN:OUT] [--actions JSON] [--apply] [--json]
 factoryio-scene snapshot <scene> [--note TEXT] [--out-dir DIR]
 factoryio-scene list-snapshots [--out-dir DIR]
-factoryio-scene values   [--base URL] [--check] [--json]
+factoryio-scene values   [--base URL] [--check] [--expect-file rules.json] [--json]
 factoryio-scene diff <a> <b> [--driver NAME] [--json]
 factoryio-scene history  [--out-dir DIR] [--json]
 factoryio-scene validate <scene> --sarif [FILE|-]   # 输出 SARIF 2.1.0 供 CI 使用

@@ -24,7 +24,7 @@ from .snapshot import create_snapshot
 from .validate import DEFAULT_DRIVER, collect_issues
 
 SERVER_NAME = "factoryio-scene-mcp"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.3.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 DEFAULT_SCENE = os.environ.get("FACTORYIO_SCENE", "ProductionLine_Full.factoryio")

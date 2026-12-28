@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 — 2026-12-28
+
+M2 wrap-up: batch validation and external assertion rules.
+
+- `validate` accepts multiple scene paths and `--glob`; de-duplicates them
+- `--sarif` merges multiple scenes into a single SARIF file
+- `values --expect-file rules.json` loads assertion rules from a file
+- `examples/rules.json` ships with the project's own rules
+- Tests: 56 (up from 51)
+
+
 ## 0.2.0 — 2026-12-28
 
 M2: semantic diff, snapshot history and SARIF export.

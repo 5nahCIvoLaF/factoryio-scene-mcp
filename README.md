@@ -74,12 +74,12 @@ The server speaks MCP over stdio (JSON-RPC 2.0) and has **no third-party depende
 ## CLI reference
 
 ```text
-factoryio-scene validate <scene> [--driver NAME] [--json]
+factoryio-scene validate <scene> [<scene> ...] [--glob PATTERN] [--driver NAME] [--json] [--sarif [FILE|-]]
 factoryio-scene patch    <scene> [--emitter N:MIN:MAX]... [--unforce] [--fix-binding]
                              [--set-count IN:OUT] [--actions JSON] [--apply] [--json]
 factoryio-scene snapshot <scene> [--note TEXT] [--out-dir DIR]
 factoryio-scene list-snapshots [--out-dir DIR]
-factoryio-scene values   [--base URL] [--check] [--json]
+factoryio-scene values   [--base URL] [--check] [--expect-file rules.json] [--json]
 factoryio-scene diff <a> <b> [--driver NAME] [--json]
 factoryio-scene history  [--out-dir DIR] [--json]
 factoryio-scene validate <scene> --sarif [FILE|-]   # SARIF 2.1.0 for CI
@@ -89,6 +89,24 @@ factoryio-scene mcp
 Exit codes: `0` success · `1` failure · `2` assertion failed (`values --check`).
 
 ---
+
+## Batch validation
+
+```bash
+# several scenes at once (de-duplicated), fail if any of them has errors
+factoryio-scene validate scenes/*.factoryio
+factoryio-scene validate --glob "FactoryIO_Scenes/*.factoryio" --sarif results.sarif
+```
+
+## Assertion rules
+
+```bash
+factoryio-scene values --check --expect-file examples/rules.json
+```
+
+```json
+{"rules": [{"plc": "%Q0.7", "expect": false, "desc": "bases center produces bases"}]}
+```
 
 ## CI friendly
 
