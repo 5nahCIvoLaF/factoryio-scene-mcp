@@ -8,10 +8,12 @@ import os
 import sys
 
 from . import values as values_mod
+from .crosscheck import crosscheck_scene, render as render_crosscheck
 from .diff import diff_scenes, render as render_diff
 from .history import load as load_history, render as render_history
 from .mcp_server import DEFAULT_SCENE, serve_stdio
 from .patch import apply_actions
+from .pipeline import describe_plan, load_plan, render as render_pipeline, run_pipeline
 from .snapshot import create_snapshot, list_snapshots
 from .validate import DEFAULT_DRIVER, collect_issues, render, to_sarif
 
@@ -154,6 +156,50 @@ def _cmd_history(args) -> int:
     return 0
 
 
+def _cmd_crosscheck(args) -> int:
+    try:
+        result = crosscheck_scene(args.scene, args.plc_tags, args.driver,
+                                  strict_names=args.strict_names)
+    except Exception as exc:  # noqa: BLE001
+        print("crosscheck failed: %s" % exc)
+        return 1
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(render_crosscheck(result))
+    return 0 if result["ok"] else 1
+
+
+def _cmd_pipeline(args) -> int:
+    try:
+        plan = load_plan(args.plan)
+    except Exception as exc:  # noqa: BLE001
+        print("cannot load plan %s: %s" % (args.plan, exc))
+        return 1
+
+    if args.dry_run:
+        print(describe_plan(plan))
+        print("\n(dry run — nothing was executed)")
+        return 0
+
+    try:
+        result = run_pipeline(plan, only=args.only)
+    except Exception as exc:  # noqa: BLE001
+        print("pipeline failed: %s" % exc)
+        return 1
+
+    if args.report:
+        with open(args.report, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+        print("report written to %s" % args.report)
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(render_pipeline(result))
+    return 0 if result["ok"] else 1
+
+
 def _cmd_list_snapshots(args) -> int:
     items = list_snapshots(args.out_dir)
     if not items:
@@ -221,6 +267,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_hist.add_argument("--out-dir", default=None)
     p_hist.add_argument("--json", action="store_true")
     p_hist.set_defaults(func=_cmd_history)
+
+    p_cross = sub.add_parser("crosscheck",
+                             help="compare scene tags with the PLC tag table")
+    p_cross.add_argument("scene", nargs="?", default=DEFAULT_SCENE)
+    p_cross.add_argument("plc_tags", help="JSON or CSV tag list (name, kind, address)")
+    p_cross.add_argument("--driver", default=DEFAULT_DRIVER)
+    p_cross.add_argument("--strict-names", action="store_true",
+                         help="report a different tag name at the same address as a warning")
+    p_cross.add_argument("--json", action="store_true")
+    p_cross.set_defaults(func=_cmd_crosscheck)
+
+    p_pipe = sub.add_parser("pipeline",
+                            help="run a commissioning pipeline plan, stop at first failure")
+    p_pipe.add_argument("plan", help="pipeline plan JSON")
+    p_pipe.add_argument("--only", nargs="*", default=None, metavar="STEP_ID")
+    p_pipe.add_argument("--dry-run", action="store_true", help="print the plan, run nothing")
+    p_pipe.add_argument("--report", default=None, help="write the run report as JSON")
+    p_pipe.add_argument("--json", action="store_true")
+    p_pipe.set_defaults(func=_cmd_pipeline)
 
     p_mcp = sub.add_parser("mcp", help="run the MCP server on stdio")
     p_mcp.set_defaults(func=lambda _a: serve_stdio() or 0)

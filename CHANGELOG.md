@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 — 2026-12-28
+
+C: scene ↔ PLC consistency check and a declarative commissioning pipeline.
+
+- New MCP tools: `crosscheck_tags`, `run_pipeline` (11 tools total)
+- New CLI commands: `crosscheck`, `pipeline`
+- `crosscheck_scene()` matches scene tags with the PLC tag table by
+  `(kind, address)` — the pair Factory I/O actually exchanges — and reports
+  `PLC_TAG_MISSING`, `PLC_ADDRESS_MISMATCH`, `PLC_KIND_MISMATCH`,
+  `PLC_TAG_EXTRA`, duplicate names/addresses and `BINDING_INDEX_MISMATCH`
+- A moved tag gets a "possible moves" hint pairing the missing scene tag with
+  the similar PLC tag at another address (the `ISS-16` fingerprint)
+- Tag names may differ between the two tools; `--strict-names` promotes that to
+  a warning instead of an informational note
+- PLC tag lists can be JSON (`{"tags": [...]}` / `{"outputs": [], "inputs": []}`)
+  or CSV (`name,kind,address`); `address` accepts a bit index or `Q0.4`
+- `pipeline` runs a JSON plan of `shell` / `validate` / `crosscheck` / `values`
+  steps in order and stops at the first non-optional failure
+- `scene.parse_tag_list()` keeps duplicate names and addresses visible
+  (`parse_tags()` still returns the address-keyed map)
+- Tests: 94 (up from 56)
+
+
 ## 0.3.0 — 2026-12-28
 
 M2 wrap-up: batch validation and external assertion rules.

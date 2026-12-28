@@ -23,7 +23,7 @@ hours to find by eye:
 
 ---
 
-## Tools (7)
+## Tools (11)
 
 | Tool | What it does |
 |---|---|
@@ -36,6 +36,8 @@ hours to find by eye:
 | `read_values` | Live tag values through the Factory I/O Web API (`app.web_server = True`) |
 | `diff_scene` | **Semantic diff** between two scenes: emitter intervals, forced tags, tag addresses, point counts, binding order |
 | `history` | Snapshot timeline recorded by `snapshot_scene` |
+| `crosscheck_tags` | **Scene ↔ PLC consistency**: every tag the scene uses vs the PLC tag table — missing, unused, moved, wrong direction, binding index off |
+| `run_pipeline` | **Commissioning pipeline**: run a plan (shell / validate / crosscheck / values steps) in order, stop at the first failure |
 
 ---
 
@@ -82,6 +84,8 @@ factoryio-scene list-snapshots [--out-dir DIR]
 factoryio-scene values   [--base URL] [--check] [--expect-file rules.json] [--json]
 factoryio-scene diff <a> <b> [--driver NAME] [--json]
 factoryio-scene history  [--out-dir DIR] [--json]
+factoryio-scene crosscheck <scene> <plc_tags> [--driver NAME] [--strict-names] [--json]
+factoryio-scene pipeline <plan.json> [--only ID ...] [--dry-run] [--report out.json] [--json]
 factoryio-scene validate <scene> --sarif [FILE|-]   # SARIF 2.1.0 for CI
 factoryio-scene mcp
 ```
@@ -107,6 +111,81 @@ factoryio-scene values --check --expect-file examples/rules.json
 ```json
 {"rules": [{"plc": "%Q0.7", "expect": false, "desc": "bases center produces bases"}]}
 ```
+
+## Scene ↔ PLC consistency
+
+`validate_scene` only looks at the scene. `crosscheck` compares it with the **PLC tag
+table**, which is where "the driver drives the wrong actuator" bugs actually live.
+
+```bash
+factoryio-scene crosscheck scene.factoryio plc_tags.json
+factoryio-scene crosscheck scene.factoryio plc_tags.csv --strict-names
+```
+
+The PLC side is a plain tag list — no TIA export format to parse:
+
+```json
+{"tags": [{"name": "LidsEmitter", "kind": "output", "address": 4}]}
+```
+
+```csv
+name,kind,address
+LidsEmitter,output,4
+```
+
+`address` may also be a TIA absolute address (`"Q0.4"`); the kind is then taken from the
+letter. Tags are matched by **`(kind, address)`** — the pair Factory I/O actually exchanges.
+Tag names usually differ between the two tools (`LidsEmitter` vs `Lids emitter`), so a name
+difference is recorded in `name_differences` and only becomes a warning with `--strict-names`.
+
+| Code | Level | Meaning |
+|---|---|---|
+| `PLC_TAG_MISSING` | error | The scene uses an address the PLC never writes |
+| `PLC_ADDRESS_MISMATCH` | error | Same tag name, different address |
+| `PLC_KIND_MISMATCH` | error | Same tag name, input on one side, output on the other |
+| `PLC_DUPLICATE_ADDRESS` / `PLC_DUPLICATE_NAME` | error | Two PLC tags collide |
+| `SCENE_DUPLICATE_ADDRESS` | error | Two scene tags collide |
+| `BINDING_INDEX_MISMATCH` | error | Driver binding index ≠ tag address (the `ISS-16` class) |
+| `PLC_TAG_EXTRA` | warn | The PLC writes something the scene ignores |
+| `PLC_NAME_DIFFERS` | warn | Same address, different name (`--strict-names` only) |
+
+When a tag looks like it simply **moved**, the report pairs it up:
+
+```text
+[possible moves — the tag exists, but at another address]
+    %Q0.7  Bases center (produce lids)  ->  %Q2.2  BasesCenterProduce   (similarity 0.90)
+```
+
+## Commissioning pipeline
+
+Changing a program and reloading the scene is a fixed sequence — doing it by hand is how
+one forgotten step turns into an afternoon of "why does nothing move".
+
+```bash
+factoryio-scene pipeline commissioning.json --dry-run     # show the plan, run nothing
+factoryio-scene pipeline commissioning.json --report run.json
+```
+
+```json
+{
+  "name": "commissioning",
+  "steps": [
+    {"id": "preflight",  "type": "shell", "run": ["python", "scripts/preflight.py"]},
+    {"id": "validate",   "type": "validate", "scene": "scene.factoryio"},
+    {"id": "crosscheck", "type": "crosscheck", "scene": "scene.factoryio",
+     "plc_tags": "plc_tags.json"},
+    {"id": "download",   "type": "shell", "run": ["python", "scripts/download.py"]},
+    {"id": "deploy",     "type": "shell", "run": ["python", "scripts/deploy_check.py"],
+     "optional": true},
+    {"id": "regression", "type": "shell", "run": ["python", "scripts/regression.py"]}
+  ]
+}
+```
+
+Step types: `shell` (any argv command — use it to call a TIA MCP or project script; the
+pipeline never touches a GUI), `validate`, `crosscheck`, `values`. The run **stops at the
+first non-optional failure** and prints the failing step's output, so you know which step to
+re-run. `optional: true` / `continue_on_error: true` soften that per step or per plan.
 
 ## CI friendly
 

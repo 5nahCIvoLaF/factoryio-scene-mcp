@@ -4,7 +4,7 @@ Run with::
 
     python -m factoryio_scene.mcp_server
 
-The server exposes seven tools; every tool returns a JSON object with an
+The server exposes eleven tools; every tool returns a JSON object with an
 ``ok`` flag so an agent can branch on it.
 """
 
@@ -17,14 +17,16 @@ from typing import Optional
 
 from . import scene as scene_mod
 from . import values as values_mod
+from .crosscheck import crosscheck_scene
 from .diff import diff_scenes, render as render_diff
 from .history import load as load_history
 from .patch import apply_actions
+from .pipeline import load_plan, run_pipeline
 from .snapshot import create_snapshot
 from .validate import DEFAULT_DRIVER, collect_issues
 
 SERVER_NAME = "factoryio-scene-mcp"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 DEFAULT_SCENE = os.environ.get("FACTORYIO_SCENE", "ProductionLine_Full.factoryio")
@@ -172,6 +174,29 @@ def tool_history(out_dir: Optional[str] = None) -> dict:
     return {"ok": True, "count": len(entries), "snapshots": entries}
 
 
+def tool_crosscheck_tags(path: Optional[str] = None, plc_tags: str = "",
+                         driver: Optional[str] = None,
+                         strict_names: bool = False) -> dict:
+    """Compare the scene tags with the PLC tag table (JSON or CSV)."""
+    if not plc_tags:
+        return {"ok": False, "error": "plc_tags is required (JSON or CSV tag list)"}
+    try:
+        return crosscheck_scene(_resolve(path), plc_tags, driver or DEFAULT_DRIVER,
+                                strict_names=bool(strict_names))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc),
+                "hint": "plc_tags needs 'name' + 'kind'/'direction' + 'address' columns"}
+
+
+def tool_run_pipeline(plan: str, only: Optional[list] = None) -> dict:
+    """Execute a commissioning pipeline plan (stops at the first failure)."""
+    try:
+        parsed = load_plan(plan)
+        return run_pipeline(parsed, only=only)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
 TOOL_FUNCS = {
     "read_scene": tool_read_scene,
     "validate_scene": tool_validate_scene,
@@ -182,6 +207,8 @@ TOOL_FUNCS = {
     "read_values": tool_read_values,
     "diff_scene": tool_diff_scene,
     "history": tool_history,
+    "crosscheck_tags": tool_crosscheck_tags,
+    "run_pipeline": tool_run_pipeline,
 }
 
 TOOLS = [
@@ -252,6 +279,39 @@ TOOLS = [
         "name": "history",
         "description": "List snapshots recorded under the snapshot directory.",
         "inputSchema": {"type": "object", "properties": {"out_dir": {"type": "string"}}},
+    },
+    {
+        "name": "crosscheck_tags",
+        "description": ("Compare scene tags with the PLC tag table (JSON or CSV: name, "
+                        "kind, address). Matches by (kind, address) — the pair Factory I/O "
+                        "actually exchanges — and reports missing / extra / re-addressed "
+                        "tags plus binding index mismatches. Tag names may differ between "
+                        "the two tools; strict_names turns that into a warning."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "plc_tags": {"type": "string", "description": "JSON or CSV tag list"},
+                "driver": {"type": "string"},
+                "strict_names": {"type": "boolean"},
+            },
+            "required": ["plc_tags"],
+        },
+    },
+    {
+        "name": "run_pipeline",
+        "description": ("Run a commissioning pipeline plan (JSON): shell / validate / "
+                        "crosscheck / values steps, executed in order, stopping at the "
+                        "first non-optional failure."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plan": {"type": "string", "description": "path to the pipeline plan JSON"},
+                "only": {"type": "array", "items": {"type": "string"},
+                         "description": "restrict the run to these step ids"},
+            },
+            "required": ["plan"],
+        },
     },
 ]
 

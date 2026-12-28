@@ -1,0 +1,42 @@
+{
+  "_comment": "Example commissioning plan. Copy it next to your project and adjust the paths.",
+  "name": "commissioning",
+  "steps": [
+    {
+      "id": "preflight",
+      "type": "shell",
+      "run": ["python", "scripts/preflight.py"],
+      "cwd": "."
+    },
+    {
+      "id": "validate",
+      "type": "validate",
+      "scene": "FactoryIO_Scenes/ProductionLine_Full.factoryio"
+    },
+    {
+      "id": "crosscheck",
+      "type": "crosscheck",
+      "scene": "FactoryIO_Scenes/ProductionLine_Full.factoryio",
+      "plc_tags": "plc_tags.json"
+    },
+    {
+      "id": "download",
+      "type": "shell",
+      "run": ["python", "scripts/download.py"],
+      "cwd": "."
+    },
+    {
+      "id": "deploy_check",
+      "type": "shell",
+      "run": ["python", "scripts/deploy_check.py"],
+      "cwd": ".",
+      "optional": true
+    },
+    {
+      "id": "regression",
+      "type": "shell",
+      "run": ["python", "scripts/regression.py", "--count", "3"],
+      "cwd": "."
+    }
+  ]
+}

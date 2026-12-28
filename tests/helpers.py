@@ -81,3 +81,29 @@ def with_small_output_count(text: str) -> str:
         text,
         lambda body: re.sub(r'BitOutputCount="\d+"', 'BitOutputCount="4"', body, count=1),
     )
+
+
+def plc_tags_from_scene(path: str) -> list:
+    """Build a PLC tag list that matches *path* exactly (name / kind / address)."""
+    from factoryio_scene import scene
+
+    text = scene.read_text(path)
+    return [
+        {"name": name, "kind": kind.lower(), "address": addr}
+        for kind, addr, name, _key in scene.parse_tag_list(text)
+    ]
+
+
+def write_tags(tags: list, suffix: str = ".json") -> str:
+    """Write *tags* as a PLC tag file (JSON by default, CSV with ``.csv``)."""
+    import json
+
+    fd, path = tempfile.mkstemp(prefix="plc-tags-", suffix=suffix)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        if suffix == ".csv":
+            f.write("name,kind,address\n")
+            for tag in tags:
+                f.write("%s,%s,%s\n" % (tag["name"], tag["kind"], tag["address"]))
+        else:
+            json.dump({"tags": tags}, f, ensure_ascii=False)
+    return path

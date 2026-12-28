@@ -21,7 +21,7 @@ Factory I/O 的场景文件（`.factoryio`，本质是 XML）里有几类**肉�
 
 ---
 
-## 七个工具
+## 十一个工具
 
 | 工具 | 作用 |
 |---|---|
@@ -34,6 +34,8 @@ Factory I/O 的场景文件（`.factoryio`，本质是 XML）里有几类**肉�
 | `read_values` | 通过 Factory I/O Web API 读取实时标签值（需 `app.web_server = True`） |
 | `diff_scene` | 两版场景的**语义** diff：Emitter 间隔、强制点、标签地址、点数、绑定顺序 |
 | `history` | `snapshot_scene` 留下的快照时间线 |
+| `crosscheck_tags` | **场景 ↔ PLC 一致性**：场景用到的每个点位对比 PLC 标签表 —— 缺失、多余、被挪动、方向错、绑定序号错位 |
+| `run_pipeline` | **联调流水线**：按顺序执行一份计划（shell / validate / crosscheck / values 步骤），首步失败即停 |
 
 ---
 
@@ -80,11 +82,82 @@ factoryio-scene list-snapshots [--out-dir DIR]
 factoryio-scene values   [--base URL] [--check] [--expect-file rules.json] [--json]
 factoryio-scene diff <a> <b> [--driver NAME] [--json]
 factoryio-scene history  [--out-dir DIR] [--json]
+factoryio-scene crosscheck <scene> <plc_tags> [--driver NAME] [--strict-names] [--json]
+factoryio-scene pipeline <plan.json> [--only ID ...] [--dry-run] [--report out.json] [--json]
 factoryio-scene validate <scene> --sarif [FILE|-]   # 输出 SARIF 2.1.0 供 CI 使用
 factoryio-scene mcp
 ```
 
 退出码：`0` 成功 · `1` 失败 · `2` 断言失败（`values --check`）。
+
+---
+
+## 场景 ↔ PLC 点位一致性
+
+`validate_scene` 只看场景本身；`crosscheck` 把场景和 **PLC 标签表**摆在一起比对 —— "驱动把输出点驱动到了错误执行机构"这类问题，根因都在这里。
+
+```bash
+factoryio-scene crosscheck scene.factoryio plc_tags.json
+factoryio-scene crosscheck scene.factoryio plc_tags.csv --strict-names
+```
+
+PLC 侧就是一份普通点位表，不需要解析 TIA 导出格式：
+
+```json
+{"tags": [{"name": "LidsEmitter", "kind": "output", "address": 4}]}
+```
+
+```csv
+name,kind,address
+LidsEmitter,output,4
+```
+
+`address` 也可以直接写 TIA 绝对地址（`"Q0.4"`），方向由字母决定。比对主键是 **`(方向, 地址)`** —— 这才是 Factory I/O 真正交换的东西。两边命名习惯通常不同（TIA 里 `LidsEmitter`，场景里 `Lids emitter`），所以名称不同只记入 `name_differences`，只有加 `--strict-names` 才会报成告警。
+
+| 代码 | 级别 | 含义 |
+|---|---|---|
+| `PLC_TAG_MISSING` | error | 场景用了某个地址，PLC 那边根本没有 |
+| `PLC_ADDRESS_MISMATCH` | error | 同名标签，地址不同 |
+| `PLC_KIND_MISMATCH` | error | 同名标签，一边输入一边输出 |
+| `PLC_DUPLICATE_ADDRESS` / `PLC_DUPLICATE_NAME` | error | PLC 侧点位重名或重地址 |
+| `SCENE_DUPLICATE_ADDRESS` | error | 场景侧点位重地址 |
+| `BINDING_INDEX_MISMATCH` | error | 驱动绑定序号 ≠ 标签地址（就是 `ISS-16` 那一类） |
+| `PLC_TAG_EXTRA` | warn | PLC 写了但场景没用的点 |
+| `PLC_NAME_DIFFERS` | warn | 同地址不同名（仅 `--strict-names`） |
+
+如果某个点看起来只是**被挪了位置**，报告会直接把两两配对出来：
+
+```text
+[possible moves — the tag exists, but at another address]
+    %Q0.7  Bases center (produce lids)  ->  %Q2.2  BasesCenterProduce   (similarity 0.90)
+```
+
+## 联调流水线
+
+改程序再重载场景是一串固定动作 —— 靠手工做，漏一步就会变成"为什么什么都不动"的半天排查。
+
+```bash
+factoryio-scene pipeline commissioning.json --dry-run     # 只打印计划，不执行
+factoryio-scene pipeline commissioning.json --report run.json
+```
+
+```json
+{
+  "name": "commissioning",
+  "steps": [
+    {"id": "preflight",  "type": "shell", "run": ["python", "scripts/preflight.py"]},
+    {"id": "validate",   "type": "validate", "scene": "scene.factoryio"},
+    {"id": "crosscheck", "type": "crosscheck", "scene": "scene.factoryio",
+     "plc_tags": "plc_tags.json"},
+    {"id": "download",   "type": "shell", "run": ["python", "scripts/download.py"]},
+    {"id": "deploy",     "type": "shell", "run": ["python", "scripts/deploy_check.py"],
+     "optional": true},
+    {"id": "regression", "type": "shell", "run": ["python", "scripts/regression.py"]}
+  ]
+}
+```
+
+步骤类型：`shell`（任意 argv 命令 —— 用它调 TIA MCP 或工程脚本；流水线本身**不碰 GUI**）、`validate`、`crosscheck`、`values`。运行**在第一个非 optional 的失败处停下**并打印该步输出，方便直接从这一步重跑。`optional: true` / `continue_on_error: true` 可按步或按整份计划放宽。
 
 ---
 

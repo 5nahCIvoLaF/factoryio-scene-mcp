@@ -38,11 +38,25 @@ def parse_tags(text: str) -> Dict[Tuple[str, int], Tuple[str, str]]:
 
     ``kind`` is ``"Output"`` or ``"Input"``; ``address`` is the integer tag
     address Factory I/O uses (bit index within the driver's I/O image).
+
+    Because the result is keyed by address, two tags that share an address
+    collapse into one entry.  Use :func:`parse_tag_list` when duplicates have
+    to stay visible.
     """
     tags: Dict[Tuple[str, int], Tuple[str, str]] = {}
     for m in _TAG_RE.finditer(text):
         tags[(m.group(1), int(m.group(3)))] = (m.group(2), m.group(4))
     return tags
+
+
+def parse_tag_list(text: str) -> List[Tuple[str, int, str, str]]:
+    """Return ``[(kind, address, name, key), ...]`` in document order.
+
+    Unlike :func:`parse_tags` this keeps duplicate names and duplicate
+    addresses, which is what the consistency checks need.
+    """
+    return [(m.group(1), int(m.group(3)), m.group(2), m.group(4))
+            for m in _TAG_RE.finditer(text)]
 
 
 def split_drivers(text: str) -> List[Tuple[str, str]]:
