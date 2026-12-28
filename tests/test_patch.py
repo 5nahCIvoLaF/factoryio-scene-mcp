@@ -86,5 +86,42 @@ class TestPatch(unittest.TestCase):
             patch.apply_actions(path, [{"op": "emitter", "index": 99, "min": 1, "max": 2}])
 
 
+class TestLineEndings(unittest.TestCase):
+    """Factory I/O saves CRLF; a patch must not mix line endings."""
+
+    def _crlf_scene(self, mutate=None) -> str:
+        path = helpers.scene_copy(mutate)
+        with open(path, "rb") as f:
+            text = f.read().decode("utf-8-sig")
+        text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+        with open(path, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + text.encode("utf-8"))
+        return path
+
+    def test_dominant_newline_detection(self):
+        self.assertEqual(patch.dominant_newline("a\r\nb\r\n"), "\r\n")
+        self.assertEqual(patch.dominant_newline("a\nb\n"), "\n")
+
+    def test_fix_binding_keeps_crlf(self):
+        path = self._crlf_scene()
+        with open(path, "rb") as f:
+            before = f.read()
+        patch.apply_actions(path, [{"op": "fix_binding"}], dry_run=False)
+        with open(path, "rb") as f:
+            after = f.read()
+        self.assertEqual(after.count(b"\r\n"), after.count(b"\n"),
+                         "found a bare LF in a CRLF document")
+        self.assertEqual(after, before,
+                         "an already ordered binding table must be a no-op")
+
+    def test_fix_binding_repairs_crlf_scene(self):
+        path = self._crlf_scene(helpers.with_binding_mismatch)
+        patch.apply_actions(path, [{"op": "fix_binding"}], dry_run=False)
+        with open(path, "rb") as f:
+            after = f.read()
+        self.assertEqual(after.count(b"\r\n"), after.count(b"\n"))
+        self.assertTrue(collect_issues(path)["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

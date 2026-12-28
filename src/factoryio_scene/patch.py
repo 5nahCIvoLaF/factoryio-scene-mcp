@@ -53,6 +53,17 @@ def _driver_section(text: str, driver: str) -> Optional[Tuple[int, int]]:
     return start, end + len("</%s>" % driver)
 
 
+def dominant_newline(text: str) -> str:
+    """Return the line ending the document actually uses.
+
+    Factory I/O saves scenes with CRLF; rebuilding a block with a bare ``\\n``
+    would leave the file with mixed endings and change its hash for nothing.
+    """
+    crlf = text.count("\r\n")
+    bare_lf = text.count("\n") - crlf
+    return "\r\n" if crlf >= bare_lf else "\n"
+
+
 # --------------------------------------------------------------------- actions
 
 def patch_emitters(text: str, specs: List[Tuple[int, int, int]]) -> Tuple[str, List[str]]:
@@ -120,6 +131,14 @@ def fix_binding(text: str, driver: str) -> Tuple[str, List[str]]:
     max_out = max([a for (k, a) in scene_mod.parse_tags(text) if k == "Output"], default=-1)
 
     indent = "      "
+    first = re.search(r'\n[ \t]*<Bit(?:Input|Output)0 ', body)
+    if not first:
+        raise ValueError("no <BitInput0>/<BitOutput0> in driver %s" % driver)
+    m_indent = re.match(r'\r?\n([ \t]*)<Bit', body[first.start():])
+    if m_indent:
+        indent = m_indent.group(1)
+
+    nl = dominant_newline(body)
     lines: List[str] = []
     for n in range(max_in + 1):
         key = next((k for k, (kind, addr) in key2addr.items()
@@ -132,16 +151,16 @@ def fix_binding(text: str, driver: str) -> Tuple[str, List[str]]:
         if key:
             lines.append('%s<BitOutput%d PointIOKey="%s" />' % (indent, n, key))
 
-    first = re.search(r'\n\s*<Bit(?:Input|Output)0 ', body)
-    if not first:
-        raise ValueError("no <BitInput0>/<BitOutput0> in driver %s" % driver)
     last = None
-    for m in re.finditer(r'\n\s*<Bit(?:Input|Output)\d+ PointIOKey="[^"]+" />', body):
+    for m in re.finditer(r'\r?\n[ \t]*<Bit(?:Input|Output)\d+ PointIOKey="[^"]+" />', body):
         last = m
     if last is None:
         raise ValueError("no binding lines in driver %s" % driver)
 
-    new_body = body[:first.start()] + "\n" + "\n".join(lines) + body[last.end():]
+    head = body[:first.start()]
+    if head.endswith("\r"):
+        head = head[:-1]
+    new_body = head + nl + nl.join(lines) + body[last.end():]
     return text[:start] + new_body + text[end:], [
         "%s binding reordered: %d inputs / %d outputs (by Address)" % (driver, max_in + 1, max_out + 1)
     ]
