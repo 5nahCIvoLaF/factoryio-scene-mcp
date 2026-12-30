@@ -399,10 +399,51 @@ class TestCommissioningReport(unittest.TestCase):
         self.assertGreater(r["plc_tags"]["count"], 0)
 
 
+# ---------------------------------------------------------------- test fixture
+# A minimal Factory I/O scene, checked into the repo so the tests never depend
+# on the author's thesis workspace.  Only the elements the parsers look at are
+# present; DriverSection carries the point counts/offsets.
+FIXTURE_SCENE = """<?xml version="1.0" encoding="utf-8"?>
+<FactoryIO Version="20.0.0.0">
+  <Object Locked="False"><Proxy PrefabName="Emitter" Key="k-e"><Position X="0" Y="9" Z="169" /><Rotation X="0" Y="0" Z="0" W="1" /><FineRotation>0</FineRotation><FinePosition>0</FinePosition><Forward X="0" Y="0" Z="-1" /></Proxy><ComponentIO Index="1" CurrentOperatingMode="0" /><OperatingMode Description="$C_Emitter_OM_Default_NAME"><GroupIO Description="Default"><BinaryOutput Name="Emitter" Address="0" Key="k-e" /></GroupIO></OperatingMode><Emitter MinTimeToEmit="8" MaxTimeToEmit="10" UpTo="0" RandomPartPosition="False" RandomPartOrientation="False"><Bases /><Parts RawMaterialBlue="True" RawMaterialGreen="True" RawMaterialMetal="True" /></Emitter></Object>
+  <Object Locked="False"><Proxy PrefabName="BeltConveyor4M" Key="k-b1"><Position X="0" Y="3" Z="157" /><Rotation X="0" Y="-1" Z="0" W="0" /><FineRotation>0</FineRotation><FinePosition>0</FinePosition><Forward X="0" Y="0" Z="-1" /></Proxy><ComponentIO Index="1" CurrentOperatingMode="0" /><OperatingMode Description="$C_BeltConveyor_OM_SingleBinary_NAME"><GroupIO Description="Default"><BinaryOutput Name="Belt" Address="1" Key="k-b1" /></GroupIO></OperatingMode></Object>
+  <Object Locked="False"><Proxy PrefabName="VisionSensor" Key="k-v"><Position X="0" Y="15" Z="143" /><Rotation X="0" Y="0" Z="0" W="1" /><FineRotation>0</FineRotation><FinePosition>0</FinePosition><Forward X="0" Y="0" Z="1" /></Proxy><ComponentIO Index="1" CurrentOperatingMode="9" /><OperatingMode Description="$C_VisionSensor_OM_DetectsAllBinary_NAME"><GroupIO Description="Default"><BinaryInput Name="Vision Bit0" Address="9" Key="k-v0" /><BinaryInput Name="Vision Bit1" Address="10" Key="k-v1" /><BinaryInput Name="Vision Bit2" Address="11" Key="k-v2" /><BinaryInput Name="Vision Bit3" Address="12" Key="k-v3" /></GroupIO></OperatingMode></Object>
+  <Object Locked="False"><Proxy PrefabName="PivotArmSorter" Key="k-s1"><Position X="0" Y="6" Z="126" /><Rotation X="0" Y="-1" Z="0" W="0" /><FineRotation>0</FineRotation><FinePosition>0</FinePosition><Forward X="0" Y="0" Z="-1" /></Proxy><ComponentIO Index="1" CurrentOperatingMode="0" /><OperatingMode Description="$C_PivotArmSorter_OM_TurnLeft_NAME"><GroupIO Description="Turn"><BinaryOutput Name="Sorter 1 turn" Address="4" Key="k-s1" /></GroupIO><GroupIO Description="Rotate"><BinaryOutput Name="Sorter 1 belt" Address="5" Key="k-s1b" /></GroupIO><GroupIO Description="Reverse"><BinaryOutput Name="Sorter 1 reverse" Address="6" Key="k-s1r" /></GroupIO></OperatingMode></Object>
+  <Object Locked="False"><Proxy PrefabName="PivotArmSorter" Key="k-s2"><Position X="0" Y="6" Z="115" /><Rotation X="0" Y="-1" Z="0" W="0" /><FineRotation>0</FineRotation><FinePosition>0</FinePosition><Forward X="0" Y="0" Z="-1" /></Proxy><ComponentIO Index="0" CurrentOperatingMode="0" /><OperatingMode Description="$C_PivotArmSorter_OM_TurnLeft_NAME"><GroupIO Description="Turn"><BinaryOutput Name="Sorter 2 turn" Address="8" Key="k-s2" /></GroupIO><GroupIO Description="Rotate"><BinaryOutput Name="Sorter 2 belt" Address="9" Key="k-s2b" /></GroupIO><GroupIO Description="Reverse"><BinaryOutput Name="Sorter 2 reverse" Address="10" Key="k-s2r" /></GroupIO></OperatingMode></Object>
+  <Object Locked="False"><Proxy PrefabName="Remover" Key="k-r"><Position X="16" Y="1" Z="115" /><Rotation X="0" Y="0" Z="0" W="-1" /><FineRotation>0</FineRotation><FinePosition>0</FinePosition><Forward X="1" Y="0" Z="0" /></Proxy><ComponentIO Index="1" CurrentOperatingMode="0" /><OperatingMode Description="$C_Remover_OM_Default_NAME"><GroupIO Description="Default"><BinaryOutput Name="Remover" Address="11" Key="k-r" /></GroupIO></OperatingMode></Object>
+  <Drivers CurrentDriver="8192">
+    <SiemensS7PLCSIM>
+      <PointIOCount BitInputCount="13" BitOutputCount="12" FloatInputCount="0" FloatOutputCount="0" IntInputCount="0" IntOutputCount="0" NumericInputCount="0" NumericOutputCount="0" />
+      <PointIOOffset BitInputOffset="0" BitOutputOffset="0" FloatInputOffset="0" FloatOutputOffset="0" IntInputOffset="0" IntOutputOffset="0" NumericInputOffset="0" NumericOutputOffset="0" />
+      <Properties UseWords="False" InstanceName="factoryio" />
+    </SiemensS7PLCSIM>
+  </Drivers>
+</FactoryIO>
+"""
+
+_FIXTURE_DIR = None
+
+
+def _fixture_scene_path():
+    """Write FIXTURE_SCENE once and return its path (works on any machine)."""
+    global _FIXTURE_DIR
+    if _FIXTURE_DIR is None:
+        import tempfile
+        _FIXTURE_DIR = tempfile.mkdtemp(prefix="fio-scene-fixture-")
+        path = os.path.join(_FIXTURE_DIR, "FixtureScene.factoryio")
+        with io.open(path, "w", encoding="utf-8-sig", newline="") as f:
+            f.write(FIXTURE_SCENE)
+    return os.path.join(_FIXTURE_DIR, "FixtureScene.factoryio")
+
+
 def _norm_scene():
-    return os.path.normpath(os.path.join(
+    """Prefer the author's SortingLine scene, fall back to the checked-in fixture."""
+    p = os.path.normpath(os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "..", "27\u5c39\u9171\u6bd5\u8bbe", "FactoryIO_Scenes", "SortingLine.factoryio"))
+    if os.path.isfile(p):
+        return p
+    return _fixture_scene_path()
 
 
 def _norm_lad(name):

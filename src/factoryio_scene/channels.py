@@ -43,8 +43,16 @@ _USEWORDS_RE = re.compile(r'<Properties[^>]*UseWords="(True|False)"')
 
 
 def parse_driver(text: str, driver: str) -> Optional[dict]:
-    """Return the target driver's I/O configuration, or ``None``."""
-    for m in _DRIVER_RE.finditer(text):
+    """Return the target driver's I/O configuration, or ``None``.
+
+    The search is scoped to the ``<Drivers>`` section: scanning the whole
+    document made the non-greedy tag regex swallow everything from the first
+    attribute-less element, so a driver could go unnoticed.
+    """
+    start = text.find("<Drivers")
+    end = text.find("</Drivers>")
+    scope = text[start:end] if start >= 0 <= end else text
+    for m in _DRIVER_RE.finditer(scope):
         if m.group(1) != driver:
             continue
         body = m.group(2)
