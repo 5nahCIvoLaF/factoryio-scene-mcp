@@ -23,7 +23,7 @@ hours to find by eye:
 
 ---
 
-## Tools (13)
+## Tools (22)
 
 | Tool | What it does |
 |---|---|
@@ -40,6 +40,52 @@ hours to find by eye:
 | `run_pipeline` | **Commissioning pipeline**: run a plan (shell / validate / crosscheck / values steps) in order, stop at the first failure; optional JUnit report |
 | `fault_tag` | **Inject / clear a device fault at runtime** (`always_off` = open circuit, `always_on` = short circuit) — no PLC change needed; dry-run by default, read-back verified |
 | `force_tag` | **Force a tag value** at runtime (manual override) or release it back to the PLC; dry-run by default |
+| `analyze_geometry` | **Material-flow topology**: ordered stations, distances, travel times and **suggested delay/hold timer values** for every sorter (pure read) |
+| `analyze_timing` | **Sequence vs feed interval**: flags `SEQUENCE_LONGER_THAN_FEED` when a branch's delay+hold outlasts the emitter interval (parts get missed) |
+| `check_channels` | **I/O channel health**: flags analogue/numeric inputs that are known not to reach the PLC on this machine (S7-PLCSIM + Factory I/O 2.5.10), plus encoding/coverage warnings |
+| `commissioning_session` | **Hash-chained session audit**: `start` (scene hash before) / `step` (lad-import, download, regression...) / `finish` (scene hash after + outcome) / `verify` (detects gaps and tampering) / `recent` |
+| `commissioning_report` | **One-shot commissioning report**: scene hash, channel health, geometry + suggested timers, sequence-vs-feed (scene + LAD), LAD validation, optional live regression; returns JSON **and** a Markdown rendering for the thesis |
+| `check_sequence_timing` | **Static sequence-vs-feed check**: reads the TON timers from a LAD export, sums delay+hold per branch and compares with the emitter interval; flags `SEQUENCE_LONGER_THAN_FEED` without running Factory I/O |
+| `vision_sensor_modes` | **Component knowledge base** (version-bound): VisionSensor mode numbers (All Digital=9), All Digital bit encoding (blue=Bit0, green=Bit2, **metal=Bit1**), PivotArmSorter turn semantics and the gotchas behind real commissioning bugs |
+| `regression_sorting` | **Sorting-line regression**: samples live tags and asserts every detected part is pushed by the right arm inside the delay window; reports misses / wrong-arm / late / pending; JUnit report |
+| `validate_lad` | **LAD export validation before import**: one Powerrail per network, one `out` per wire, TON Q wired, optional symbol existence — catches what leaves a block inconsistent after a failed import |
+
+---
+
+## Resources
+
+Next to the 22 tools the server exposes **7 read-only MCP resources** (advertised in
+`initialize`, served by `resources/list` + `resources/read`). They hold information an
+agent needs over and over, so a client can read it without calling a tool:
+
+| URI | Content |
+|---|---|
+| `factoryio://component/all` | Full Factory I/O component knowledge base |
+| `factoryio://component/vision` | VisionSensor modes, numeric codes, All Digital bit encoding |
+| `factoryio://component/pivot-arm` | PivotArmSorter level semantics, limits, belt direction |
+| `factoryio://channels/capability-matrix` | Analogue/numeric input problems measured on this machine |
+| `factoryio://scene/metadata` | Current scene path, SHA-256, size, emitter intervals, forced tags |
+| `factoryio://scene/tags` | Current scene tag list with PLC addresses and binding flags |
+| `factoryio://scene/geometry` | Material-flow chain, distances, suggested timer values |
+
+Resources are strictly read-only.
+
+---
+
+## Commissioning audit
+
+A tuning cycle is "change scene/LAD → download → reload → regress". `session` records
+it in a hash-chained JSONL file (`~/.factoryio-scene/commissioning-audit.jsonl`):
+
+```bash
+factoryio-scene session start  <scene> --note "tune arm timing"      # scene hash BEFORE
+factoryio-scene session step   <scene> --session ID --step lad-import
+factoryio-scene session step   <scene> --session ID --step regression
+factoryio-scene session finish <scene> --session ID --outcome pass   # scene hash AFTER
+factoryio-scene session verify                                       # chain intact?
+```
+
+`verify` reports `CHAIN_BREAK` (a gap or reordering) and `HASH_MISMATCH` (edited entry).
 
 ---
 
@@ -90,6 +136,15 @@ factoryio-scene crosscheck <scene> <plc_tags> [--driver NAME] [--strict-names] [
 factoryio-scene pipeline <plan.json> [--only ID ...] [--dry-run] [--report out.json] [--junit out.xml] [--json]
 factoryio-scene fault    --set TAG [--mode always_off|always_on] [--clear TAG | --clear-all] [--apply] [--json]
 factoryio-scene force    --set TAG --value true|false|N [--release TAG] [--apply] [--json]
+factoryio-scene geometry <scene> [--belt-speed N] [--json]
+factoryio-scene timing   <scene> [--branches JSON] [--json]
+factoryio-scene channels <scene> [--driver NAME] [--json]
+factoryio-scene lad <block.xml> [--symbols A,B,C] [--json]
+factoryio-scene regression [--duration N] [--start] [--apply] [--junit out.xml] [--json]
+factoryio-scene vision [--json]
+factoryio-scene lad-timing <scene> <block.xml> [--json]
+factoryio-scene report <scene> [--plc-tags JSON] [--lad BLOCK.xml] [--out REPORT.md] [--json]
+factoryio-scene session start|step|finish|verify|recent [--session ID] [--step NAME] [--audit-file F]
 factoryio-scene validate <scene> --sarif [FILE|-]   # SARIF 2.1.0 for CI
 factoryio-scene mcp
 ```

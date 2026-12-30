@@ -16,8 +16,18 @@ import sys
 from typing import Optional
 
 from . import faults as faults_mod
+from . import channels as channels_mod
+from . import geometry as geometry_mod
+from . import ladcheck as ladcheck_mod
+from . import ladtiming as ladtiming_mod
+from . import regression as regression_mod
+from . import report as report_mod
+from . import resources as resources_mod
+from . import session as session_mod
 from . import scene as scene_mod
+from . import timing as timing_mod
 from . import values as values_mod
+from . import vision as vision_mod
 from .crosscheck import crosscheck_scene
 from .diff import diff_scenes, render as render_diff
 from .history import load as load_history
@@ -27,7 +37,7 @@ from .snapshot import create_snapshot
 from .validate import DEFAULT_DRIVER, collect_issues
 
 SERVER_NAME = "factoryio-scene-mcp"
-SERVER_VERSION = "0.5.0"
+SERVER_VERSION = "0.11.1"
 PROTOCOL_VERSION = "2024-11-05"
 
 DEFAULT_SCENE = os.environ.get("FACTORYIO_SCENE", "ProductionLine_Full.factoryio")
@@ -243,6 +253,131 @@ def tool_force_tag(action: str = "set", tag: str = "", value=True,
                 "hint": "is the Factory I/O Web API enabled? app.web_server = True"}
 
 
+def tool_analyze_geometry(path: Optional[str] = None, belt_speed: float = 6.2) -> dict:
+    """Material-flow topology, distances and suggested delay timers."""
+    p = _resolve(path)
+    if not os.path.isfile(p):
+        return {"ok": False, "error": "scene file not found: %s" % p}
+    text = scene_mod.read_text(p)
+    r = geometry_mod.analyze_geometry(text, belt_speed=belt_speed)
+    r["scene"] = p
+    r["sha256"] = scene_mod.sha256(p)
+    return r
+
+
+def tool_analyze_timing(path: Optional[str] = None, branches=None) -> dict:
+    """Compare every sorting branch's sequence length with the emitter interval."""
+    p = _resolve(path)
+    if not os.path.isfile(p):
+        return {"ok": False, "error": "scene file not found: %s" % p}
+    text = scene_mod.read_text(p)
+    r = timing_mod.analyze_timing(text, branches=branches)
+    r["scene"] = p
+    r["sha256"] = scene_mod.sha256(p)
+    return r
+
+
+def tool_check_channels(path: Optional[str] = None, driver: Optional[str] = None) -> dict:
+    """Flag I/O channels that are known not to reach the PLC on this machine."""
+    p = _resolve(path)
+    if not os.path.isfile(p):
+        return {"ok": False, "error": "scene file not found: %s" % p}
+    text = scene_mod.read_text(p)
+    r = channels_mod.check_channels(text, driver or DEFAULT_DRIVER)
+    r["scene"] = p
+    r["sha256"] = scene_mod.sha256(p)
+    return r
+
+
+def tool_validate_lad(path: str, known_symbols=None) -> dict:
+    """Structural validation of a SimaticML LAD block export before import."""
+    if not os.path.isfile(path):
+        return {"ok": False, "error": "file not found: %s" % path}
+    xml = io.open(path, encoding="utf-8").read()
+    r = ladcheck_mod.validate_lad(xml, known_symbols=known_symbols)
+    r["file"] = os.path.abspath(path)
+    r["sha256"] = scene_mod.sha256(path)
+    return r
+
+
+def tool_regression_sorting(duration: float = 60.0, start: bool = False,
+                             dry_run: bool = True, base: Optional[str] = None) -> dict:
+    """Assert that every detected part is actually sorted by the right arm."""
+    r = regression_mod.run_regression(base=base, duration=duration, start=start,
+                                      dry_run=dry_run)
+    return r
+
+
+def tool_vision_modes(component: str = "all") -> dict:
+    """Version-bound Factory I/O component knowledge (modes, bit codes, gotchas)."""
+    component = (component or "all").lower()
+    if component in ("vision", "visionsensor", "vision_sensor"):
+        return vision_mod.describe_vision()
+    if component in ("pivot", "arm", "pivotarm", "sorter"):
+        return vision_mod.describe_pivot_arm()
+    return vision_mod.describe_all()
+
+
+def tool_check_sequence_timing(scene_path: Optional[str] = None,
+                               lad_path: str = "") -> dict:
+    """Compare the PLC's LAD timer sequence lengths with the scene feed interval."""
+    sp = _resolve(scene_path)
+    if not os.path.isfile(sp):
+        return {"ok": False, "error": "scene file not found: %s" % sp}
+    if not lad_path or not os.path.isfile(lad_path):
+        return {"ok": False, "error": "LAD export not found: %s" % lad_path}
+    scene_text = scene_mod.read_text(sp)
+    lad_xml = io.open(lad_path, encoding="utf-8").read()
+    r = ladtiming_mod.check_sequence_timing(scene_text, lad_xml)
+    r["scene"] = sp
+    r["lad"] = os.path.abspath(lad_path)
+    return r
+
+
+def tool_commissioning_report(scene_path: Optional[str] = None,
+                              plc_tags_path: str = "", lad_path: str = "",
+                              out_md: str = "", base: Optional[str] = None,
+                              regression_duration: float = 0.0) -> dict:
+    """One-shot commissioning report aggregating every offline check."""
+    sp = _resolve(scene_path)
+    r = report_mod.build_report(
+        scene_path=sp, driver=DEFAULT_DRIVER, plc_tags_path=plc_tags_path,
+        lad_path=lad_path, base=base, regression_duration=regression_duration)
+    if out_md:
+        report_mod.write_report(r, out_md)
+        r["markdown"] = os.path.abspath(out_md)
+    r["markdown_text"] = report_mod.render_markdown(r)
+    return r
+
+
+def tool_commissioning_session(action: str = "verify", session: str = "",
+                               scene_path: Optional[str] = None, step: str = "",
+                               result=None, params=None, note: str = "",
+                               outcome: str = "", path: Optional[str] = None) -> dict:
+    """Hash-chained commissioning session audit (start / step / finish / verify / recent)."""
+    action = (action or "verify").lower()
+    sc = _resolve(scene_path) if scene_path else None
+    if action == "start":
+        if not sc or not os.path.isfile(sc):
+            return {"ok": False, "error": "start needs an existing scene_path"}
+        return session_mod.start_session(sc, note=note, path=path)
+    if action == "step":
+        if not session or not step:
+            return {"ok": False, "error": "step needs session and step"}
+        return session_mod.record_step(session, step, result=result, params=params,
+                                       note=note, path=path)
+    if action == "finish":
+        if not session or not sc or not os.path.isfile(sc):
+            return {"ok": False, "error": "finish needs session and an existing scene_path"}
+        return session_mod.finish_session(session, sc, outcome=outcome or "unknown",
+                                          note=note, path=path)
+    if action == "verify":
+        return session_mod.verify(path)
+    if action == "recent":
+        return {"ok": True, "entries": session_mod.recent(path)}
+    return {"ok": False, "error": "action must be start / step / finish / verify / recent"}
+
+
 TOOL_FUNCS = {
     "read_scene": tool_read_scene,
     "validate_scene": tool_validate_scene,
@@ -254,6 +389,15 @@ TOOL_FUNCS = {
     "diff_scene": tool_diff_scene,
     "history": tool_history,
     "crosscheck_tags": tool_crosscheck_tags,
+    "analyze_geometry": tool_analyze_geometry,
+    "analyze_timing": tool_analyze_timing,
+    "check_channels": tool_check_channels,
+    "validate_lad": tool_validate_lad,
+    "regression_sorting": tool_regression_sorting,
+    "vision_sensor_modes": tool_vision_modes,
+    "check_sequence_timing": tool_check_sequence_timing,
+    "commissioning_report": tool_commissioning_report,
+    "commissioning_session": tool_commissioning_session,
     "run_pipeline": tool_run_pipeline,
     "fault_tag": tool_fault_tag,
     "force_tag": tool_force_tag,
@@ -347,6 +491,112 @@ TOOLS = [
         },
     },
     {
+        "name": "commissioning_session",
+        "description": ("Hash-chained commissioning session audit. start records the scene hash "
+                        "before any change; step records each action (lad-import / download / "
+                        "regression ...) with its params and result; finish records the scene hash "
+                        "after and the outcome; verify recomputes the chain and reports gaps or "
+                        "tampering; recent lists the last entries. Appends JSONL to "
+                        "~/.factoryio-scene/commissioning-audit.jsonl."),
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "description": "start | step | finish | verify | recent"},
+            "session": {"type": "string"},
+            "scene_path": {"type": "string"},
+            "step": {"type": "string"},
+            "result": {"type": "object"},
+            "params": {"type": "object"},
+            "note": {"type": "string"},
+            "outcome": {"type": "string"},
+            "path": {"type": "string", "description": "alternate audit file"}},
+        "required": ["action"]},
+    },
+    {
+        "name": "commissioning_report",
+        "description": ("One-shot commissioning report: aggregates scene hash, channel health, "
+                        "material-flow geometry with suggested timers, sequence-vs-feed from both "
+                        "the scene and the LAD timers, LAD structural validation and an optional "
+                        "live regression. Returns structured data plus Markdown text; optional "
+                        "out_md writes the Markdown to disk. Read-only."),
+        "inputSchema": {"type": "object", "properties": {
+            "scene_path": {"type": "string"},
+            "plc_tags_path": {"type": "string", "description": "PLC tag table JSON (optional)"},
+            "lad_path": {"type": "string", "description": "exported LAD block .xml (optional)"},
+            "out_md": {"type": "string", "description": "write the Markdown report here (optional)"},
+            "base": {"type": "string", "description": "Factory I/O Web API base (optional)"},
+            "regression_duration": {"type": "number",
+                                    "description": "embed a live regression of N seconds (0 = skip)"}}},
+    },
+    {
+        "name": "check_sequence_timing",
+        "description": ("Static sequence-vs-feed check: reads the TON timers straight out of a "
+                        "SimaticML LAD export, sums the delay+hold per branch, and compares with "
+                        "the scene's emitter interval. Flags SEQUENCE_LONGER_THAN_FEED when parts "
+                        "would be missed -- no Factory I/O run needed."),
+        "inputSchema": {"type": "object", "properties": {
+            "scene_path": {"type": "string"},
+            "lad_path": {"type": "string", "description": "exported LAD block .xml"}},
+        "required": ["lad_path"]},
+    },
+    {
+        "name": "vision_sensor_modes",
+        "description": ("Version-bound component knowledge: VisionSensor operating modes "
+                        "(0-based index, All Digital=9 / All Numerical=10 / All ID=11), the "
+                        "All Digital bit encoding (blue=Bit0, green=Bit2, metal=Bit1), "
+                        "PivotArmSorter turn semantics, and the gotchas that caused real "
+                        "commissioning bugs. Verified against Factory I/O 2.5.10."),
+        "inputSchema": {"type": "object", "properties": {
+            "component": {"type": "string", "description": "all | vision | pivot (default all)"}}},
+    },
+    {
+        "name": "regression_sorting",
+        "description": ("Sorting-line regression: samples the live tags and asserts that "
+                        "every detected part (metal/blue/green) is pushed by the right arm "
+                        "inside the expected delay window. Reports misses, wrong-arm hits, "
+                        "late hits and pending detections. Read-only unless start=True."),
+        "inputSchema": {"type": "object", "properties": {
+            "duration": {"type": "number", "description": "sampling window in seconds (default 60)"},
+            "start": {"type": "boolean", "description": "pulse the Start tag first (needs dry_run=false)"},
+            "dry_run": {"type": "boolean"},
+            "base": {"type": "string"}}},
+    },
+    {
+        "name": "validate_lad",
+        "description": ("Structural validation of a SimaticML LAD block export before "
+                        "ImportPlcBlock: one Powerrail per network, one 'out' per wire, "
+                        "TON Q wired, optional symbol existence. Catches the mistakes that "
+                        "leave the target block inconsistent after a failed import."),
+        "inputSchema": {"type": "object", "properties": {
+            "path": {"type": "string"},
+            "known_symbols": {"type": "array", "items": {"type": "string"}}},
+        "required": ["path"]},
+    },
+    {
+        "name": "check_channels",
+        "description": ("I/O channel health check: flags analogue/numeric inputs that are "
+                        "known not to reach the PLC on this machine (S7-PLCSIM + Factory I/O "
+                        "2.5.10), plus encoding and coverage warnings. Read-only."),
+        "inputSchema": {"type": "object", "properties": {
+            "path": {"type": "string"}, "driver": {"type": "string"}}},
+    },
+    {
+        "name": "analyze_geometry",
+        "description": ("Material-flow topology from the scene XML: ordered stations, "
+                        "distances, travel times and suggested delay/hold timer values "
+                        "for every sorter. Pure read, never writes."),
+        "inputSchema": {"type": "object", "properties": {
+            "path": {"type": "string"},
+            "belt_speed": {"type": "number", "description": "scene units per second (default 6.2)"}}},
+    },
+    {
+        "name": "analyze_timing",
+        "description": ("Compare each sorting branch's sequence length (delay + hold) with "
+                        "the emitter interval; flags SEQUENCE_LONGER_THAN_FEED when parts "
+                        "would be missed."),
+        "inputSchema": {"type": "object", "properties": {
+            "path": {"type": "string"},
+            "branches": {"type": "object", "description": '{"metal":{"delay":2.2,"hold":2.8}}"'}}},
+    },
+    {
         "name": "run_pipeline",
         "description": ("Run a commissioning pipeline plan (JSON): shell / validate / "
                         "crosscheck / values steps, executed in order, stopping at the "
@@ -412,7 +662,8 @@ def handle_request(req: dict) -> Optional[dict]:
     if method == "initialize":
         return {
             "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {"tools": {"listChanged": False},
+                             "resources": {"subscribe": False, "listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
         }
     if method in ("notifications/initialized", "initialized"):
@@ -438,6 +689,23 @@ def handle_request(req: dict) -> Optional[dict]:
             "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=2)}],
             "isError": not ok,
         }
+    if method == "resources/list":
+        return {"resources": resources_mod.list_resources(DEFAULT_DRIVER)}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    if method == "resources/read":
+        uri = params.get("uri")
+        if not uri:
+            return {"error": {"code": -32602, "message": "resources/read needs params.uri"}}
+        try:
+            return {"contents": [resources_mod.read_resource(uri, DEFAULT_SCENE, DEFAULT_DRIVER)]}
+        except KeyError:
+            return {"error": {"code": -32602, "message": "unknown resource uri: %s" % uri}}
+        except FileNotFoundError as exc:
+            return {"error": {"code": -32001,
+                              "message": "scene file not found: %s" % exc}}
+        except Exception as exc:  # noqa: BLE001
+            return {"error": {"code": -32603, "message": "resource read failed: %s" % exc}}
     return {"error": {"code": -32601, "message": "method not found: %s" % method}}
 
 

@@ -8,3 +8,4 @@ dist/
 .mypy_cache/
 _snapshots/
 *.bak-*
+_work/
