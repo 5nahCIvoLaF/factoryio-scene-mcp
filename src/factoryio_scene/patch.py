@@ -131,9 +131,14 @@ def fix_binding(text: str, driver: str) -> Tuple[str, List[str]]:
     max_out = max([a for (k, a) in scene_mod.parse_tags(text) if k == "Output"], default=-1)
 
     indent = "      "
-    first = re.search(r'\n[ \t]*<Bit(?:Input|Output)0 ', body)
+    # Point indices may be *sparse* (e.g. a sorting line whose inputs start at
+    # 3 and whose outputs start at 0 but are interleaved with NumericInput).
+    # Searching for BitInput0/BitOutput0 only works when both indices start at
+    # zero, and in that sparse case the block boundary lands in the wrong
+    # place -- the inputs get inserted twice.  Anchor on the first Bit* line.
+    first = re.search(r'\n[ \t]*<Bit(?:Input|Output)\d+ ', body)
     if not first:
-        raise ValueError("no <BitInput0>/<BitOutput0> in driver %s" % driver)
+        raise ValueError("no <BitInput*>/<BitOutput*> in driver %s" % driver)
     m_indent = re.match(r'\r?\n([ \t]*)<Bit', body[first.start():])
     if m_indent:
         indent = m_indent.group(1)
